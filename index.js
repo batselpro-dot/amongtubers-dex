@@ -247,6 +247,18 @@ function startHttpServer() {
   });
 }
 
+async function safeReply(interaction, payload) {
+  try {
+    if (interaction.replied || interaction.deferred) {
+      return await interaction.editReply(payload);
+    }
+    return await interaction.reply(payload);
+  } catch (err) {
+    if (err.code === 10062 || err.code === 40060) return;
+    throw err;
+  }
+}
+
 async function main() {
   startHttpServer();
 
@@ -268,7 +280,11 @@ async function main() {
     ]
   });
 
-  client.once('ready', async () => {
+  client.on('error', (err) => {
+    console.error('[DISCORD CLIENT ERROR]', err);
+  });
+
+  client.once('clientReady', async () => {
     console.log(`[BOT] Conectado como ${client.user.tag}`);
 
     const rest = new REST({ version: '10' }).setToken(token);
@@ -301,7 +317,7 @@ async function main() {
         if (interaction.commandName === 'autorizar-canal') {
           const channel = interaction.options.getChannel('canal', true);
           if (!channel.isTextBased()) {
-            return interaction.reply({
+            return safeReply(interaction, {
               content: 'Selecciona un canal de texto válido.',
               flags: MessageFlags.Ephemeral
             });
@@ -327,7 +343,7 @@ async function main() {
 
           await scheduleNextSpawn(client, guildId);
 
-          return interaction.reply({
+          return safeReply(interaction, {
             content: `Canal autorizado para spawns: <#${channel.id}>. Es el único canal activo para este servidor.`,
             flags: MessageFlags.Ephemeral
           });
@@ -335,7 +351,7 @@ async function main() {
 
         if (interaction.commandName === 'frijoles') {
           const userDoc = await getOrCreateUser(interaction.user.id);
-          return interaction.reply({
+          return safeReply(interaction, {
             content: `🫘 **${interaction.user.username}**, tu saldo actual es de **${userDoc.frijoles}** Frijoles.`
           });
         }
@@ -344,46 +360,46 @@ async function main() {
           const targetQuery = normalizeName(interaction.options.getString('nombre', true));
           const userDoc = await getOrCreateUser(interaction.user.id);
 
-          const itemIndex = userDoc.collection.findIndex(
+          const itemIndex = userDoc.tubers.findIndex(
             (entry) =>
               normalizeName(entry.name) === targetQuery ||
               normalizeName(entry.tubersId) === targetQuery
           );
 
-          if (itemIndex === -1 || userDoc.collection[itemIndex].count <= 0) {
-            return interaction.reply({
+          if (itemIndex === -1 || userDoc.tubers[itemIndex].count <= 0) {
+            return safeReply(interaction, {
               content: 'No tienes ese AmongTuber en tu colección para vender.',
               flags: MessageFlags.Ephemeral
             });
           }
 
-          const item = userDoc.collection[itemIndex];
+          const item = userDoc.tubers[itemIndex];
           const payout = Math.max(10, Number(item.value || 25));
 
           item.count -= 1;
           if (item.count <= 0) {
-            userDoc.collection.splice(itemIndex, 1);
+            userDoc.tubers.splice(itemIndex, 1);
           }
           userDoc.frijoles += payout;
           await userDoc.save();
 
-          return interaction.reply({
+          return safeReply(interaction, {
             content: `Vendiste **${item.name}** por **${payout}** Frijoles 🫘. Saldo actual: **${userDoc.frijoles}**.`
           });
         }
 
         if (interaction.commandName === 'dex') {
           const userDoc = await getOrCreateUser(interaction.user.id);
-          if (!userDoc.collection.length) {
-            return interaction.reply({
+          if (!userDoc.tubers.length) {
+            return safeReply(interaction, {
               content: 'Tu colección está vacía. ¡Reclama un AmongTuber cuando aparezca!'
             });
           }
 
-          const lines = userDoc.collection.map(
+          const lines = userDoc.tubers.map(
             (entry) => `• **${entry.name}** (${entry.rarity}) ×${entry.count}`
           );
-          return interaction.reply({
+          return safeReply(interaction, {
             content: `**Colección de ${interaction.user.username}:**\n${lines.join('\n')}`
           });
         }
@@ -394,7 +410,7 @@ async function main() {
         const state = activeSpawns.get(interaction.guildId);
 
         if (!state || !state.active || state.spawnId !== spawnId) {
-          return interaction.reply({
+          return safeReply(interaction, {
             content: 'Este spawn ya no está disponible.',
             flags: MessageFlags.Ephemeral
           });
@@ -419,7 +435,7 @@ async function main() {
         const state = activeSpawns.get(interaction.guildId);
 
         if (!state || !state.active || state.spawnId !== spawnId) {
-          return interaction.reply({
+          return safeReply(interaction, {
             content: 'Este spawn ya cerró.',
             flags: MessageFlags.Ephemeral
           });
@@ -430,14 +446,14 @@ async function main() {
 
         if (guess === expected) {
           const userDoc = await getOrCreateUser(interaction.user.id);
-          const existingEntry = userDoc.collection.find(
+          const existingEntry = userDoc.tubers.find(
             (e) => normalizeName(e.name) === expected
           );
 
           if (existingEntry) {
             existingEntry.count += 1;
           } else {
-            userDoc.collection.push({
+            userDoc.tubers.push({
               tubersId: state.tuber.id || expected,
               name: state.tuber.name,
               rarity: state.tuber.rarity || 'Común',
@@ -449,7 +465,7 @@ async function main() {
           await userDoc.save();
           await finishSpawn(client, interaction.guildId, 'CLAIMED', interaction.user.tag);
 
-          return interaction.reply({
+          return safeReply(interaction, {
             content: `¡Felicidades! Reclamaste a **${state.tuber.name}**.`,
             flags: MessageFlags.Ephemeral
           });
@@ -460,30 +476,37 @@ async function main() {
 
         if (remaining <= 0) {
           await finishSpawn(client, interaction.guildId, 'EXPIRED');
-          return interaction.reply({
+          return safeReply(interaction, {
             content: 'Se agotaron los 6 intentos. El AmongTuber se ha escapado.',
             flags: MessageFlags.Ephemeral
           });
         }
 
-        return interaction.reply({
+        return safeReply(interaction, {
           content: `Nombre incorrecto. Te quedan **${remaining}** intento(s).`,
           flags: MessageFlags.Ephemeral
         });
       }
     } catch (err) {
+      if (err.code === 10062 || err.code === 40060) return;
       console.error('[INTERACTION ERROR]', err);
-      if (interaction.isRepliable() && !interaction.replied && !interaction.deferred) {
-        await interaction.reply({
-          content: 'Ocurrió un error al procesar la interacción.',
-          flags: MessageFlags.Ephemeral
-        }).catch(() => {});
-      }
+      await safeReply(interaction, {
+        content: 'Ocurrió un error al procesar la interacción.',
+        flags: MessageFlags.Ephemeral
+      }).catch(() => {});
     }
   });
 
   await client.login(token);
 }
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[UNHANDLED REJECTION]', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[UNCAUGHT EXCEPTION]', err);
+});
 
 main().catch((err) => {
   console.error('[STARTUP ERROR]', err.message || err);
