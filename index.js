@@ -59,7 +59,16 @@ async function safeRespond(interaction, method, payload) {
   }
 }
 
-// --- Normalizacion flexible: ignora ., ,, espacios, guiones, mayusculas y tildes ---
+const RARITY_META = {
+  Comun: { label: 'Común 🩶', range: '70-75%', color: 0x95a5a6 },
+  PocoComun: { label: 'Poco Común 💚', range: '40-50%', color: 0x2ecc71 },
+  Raro: { label: 'Raro 💙', range: '20-25%', color: 0x3498db },
+  Epico: { label: 'Épico 💜', range: '7.5-10%', color: 0x9b59b6 },
+  Legendario: { label: 'Legendario 💛', range: '5%', color: 0xf1c40f },
+  Mitico: { label: 'Mítico 🌈', range: '1-2.5%', color: 0x00bcd4 },
+  Amatista: { label: 'Amatista 🩷', range: '0.2-0.7%', color: 0xec4899 }
+};
+
 function normalizeName(value) {
   return String(value || '')
     .normalize('NFD')
@@ -69,29 +78,42 @@ function normalizeName(value) {
     .trim();
 }
 
-// --- Carga de data/tubers.json ---
+function resolveDataFile() {
+  const rootJson = path.join(__dirname, 'data.json');
+  const subJson = path.join(__dirname, 'data', 'tubers.json');
+  if (fs.existsSync(rootJson)) return rootJson;
+  if (fs.existsSync(subJson)) return subJson;
+  return null;
+}
+
 function loadTubers() {
-  const jsonPath = path.join(__dirname, 'data', 'tubers.json');
-  if (!fs.existsSync(jsonPath)) return [];
+  const jsonPath = resolveDataFile();
+  if (!jsonPath) return [];
   try {
     const raw = fs.readFileSync(jsonPath, 'utf8');
     const data = JSON.parse(raw);
     return Array.isArray(data) ? data : [];
   } catch (err) {
-    console.error('[DATA] Error leyendo data/tubers.json:', err);
+    console.error('[DATA] Error leyendo JSON de tubers:', err);
     return [];
   }
 }
 
-// --- Busqueda tolerante por nombre, alias o id ---
+function resolveSpritePath(spriteName) {
+  if (!spriteName) return null;
+  const candidates = [
+    path.join(__dirname, spriteName),
+    path.join(__dirname, 'assets', spriteName)
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
 function findTuber(tubers, query) {
   const cleanQuery = normalizeName(query);
   if (!cleanQuery) return null;
 
-  if (/^\d+$/.test(cleanQuery)) {
-    const byId = tubers.find((t) => String(t.id) === cleanQuery);
-    if (byId) return byId;
-  }
+  const byId = tubers.find((t) => normalizeName(t.id) === cleanQuery);
+  if (byId) return byId;
 
   const exact = tubers.find((t) => {
     const pool = [t.nombre, ...(t.alias || [])];
@@ -107,21 +129,20 @@ function findTuber(tubers, query) {
   );
 }
 
-// --- Comandos Slash ---
 const commands = [
   new SlashCommandBuilder()
     .setName('ping')
     .setDescription('Comprueba latencia de AmongTubers Dex'),
   new SlashCommandBuilder()
     .setName('embedprueba')
-    .setDescription('Envia un embed de prueba'),
+    .setDescription('Envia un embed de prueba con Frijoles'),
   new SlashCommandBuilder()
     .setName('dex')
     .setDescription('Consulta un Among Tuber de la v1.00')
     .addStringOption((opt) =>
       opt
         .setName('nombre')
-        .setDescription('Nombre, alias o ID (ej: El.VegEtal, Ma,r pSus)')
+        .setDescription('ID (3f, 1s), nombre o alias (ej: El.VegEtal, Ma,r pSus)')
         .setRequired(true)
     )
 ].map((cmd) => cmd.toJSON());
@@ -162,9 +183,9 @@ client.on('interactionCreate', async (interaction) => {
 
   if (interaction.commandName === 'embedprueba') {
     const embed = new EmbedBuilder()
-      .setColor(0xe74c3c)
-      .setTitle('AmongTubers Dex - Embed de prueba')
-      .setDescription('Si ves esto, los embeds funcionan.')
+      .setColor(0xf1c40f)
+      .setTitle('AmongTubers Dex v1.00')
+      .setDescription('Moneda activa: **Frijoles 🫘** · Modo pelea desactivado.')
       .setTimestamp();
 
     await safeRespond(interaction, 'reply', { embeds: [embed] });
@@ -177,14 +198,13 @@ client.on('interactionCreate', async (interaction) => {
 
     if (tubers.length === 0) {
       await safeRespond(interaction, 'reply', {
-        content: 'Aun no hay data/tubers.json en el repo.',
+        content: 'No se encontro data.json ni data/tubers.json en el repo.',
         flags: MessageFlags.Ephemeral
       });
       return;
     }
 
     const found = findTuber(tubers, rawQuery);
-
     if (!found) {
       await safeRespond(interaction, 'reply', {
         content: `No encontre "${rawQuery}" en la v1.00.`,
@@ -193,23 +213,21 @@ client.on('interactionCreate', async (interaction) => {
       return;
     }
 
+    const meta = RARITY_META[found.rareza] || RARITY_META.Comun;
     const embed = new EmbedBuilder()
-      .setColor(0x3498db)
+      .setColor(meta.color)
       .setTitle(`#${found.id} ${found.nombre}`)
       .addFields(
-        { name: 'Rareza', value: found.rareza || 'Comun', inline: true },
-        { name: 'ATK', value: String(found.atkBase ?? 10), inline: true },
-        { name: 'HP', value: String(found.hpBase ?? 100), inline: true }
+        { name: 'Rareza', value: `${meta.label} (${meta.range})`, inline: true },
+        { name: 'Valor', value: `${found.frijolesBase ?? 25} Frijoles 🫘`, inline: true }
       )
-      .setFooter({ text: 'AmongTubers Dex v1.00' });
+      .setFooter({ text: 'AmongTubers Dex v1.00 · Sin modo pelea' });
 
     const files = [];
-    if (found.sprite) {
-      const spritePath = path.join(__dirname, 'assets', found.sprite);
-      if (fs.existsSync(spritePath)) {
-        files.push(new AttachmentBuilder(spritePath, { name: found.sprite }));
-        embed.setImage(`attachment://${found.sprite}`);
-      }
+    const spritePath = resolveSpritePath(found.sprite);
+    if (spritePath) {
+      files.push(new AttachmentBuilder(spritePath, { name: found.sprite }));
+      embed.setImage(`attachment://${found.sprite}`);
     }
 
     await safeRespond(interaction, 'reply', { embeds: [embed], files });
