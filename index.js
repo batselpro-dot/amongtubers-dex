@@ -59,7 +59,17 @@ async function safeRespond(interaction, method, payload) {
   }
 }
 
-// --- Carga opcional de data/tubers.json si ya existe ---
+// --- Normalizacion flexible: ignora ., ,, espacios, guiones, mayusculas y tildes ---
+function normalizeName(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[.,_\-\s]+/g, '')
+    .trim();
+}
+
+// --- Carga de data/tubers.json ---
 function loadTubers() {
   const jsonPath = path.join(__dirname, 'data', 'tubers.json');
   if (!fs.existsSync(jsonPath)) return [];
@@ -71,6 +81,30 @@ function loadTubers() {
     console.error('[DATA] Error leyendo data/tubers.json:', err);
     return [];
   }
+}
+
+// --- Busqueda tolerante por nombre, alias o id ---
+function findTuber(tubers, query) {
+  const cleanQuery = normalizeName(query);
+  if (!cleanQuery) return null;
+
+  if (/^\d+$/.test(cleanQuery)) {
+    const byId = tubers.find((t) => String(t.id) === cleanQuery);
+    if (byId) return byId;
+  }
+
+  const exact = tubers.find((t) => {
+    const pool = [t.nombre, ...(t.alias || [])];
+    return pool.some((entry) => normalizeName(entry) === cleanQuery);
+  });
+  if (exact) return exact;
+
+  return (
+    tubers.find((t) => {
+      const pool = [t.nombre, ...(t.alias || [])];
+      return pool.some((entry) => normalizeName(entry).includes(cleanQuery));
+    }) || null
+  );
 }
 
 // --- Comandos Slash ---
@@ -87,7 +121,7 @@ const commands = [
     .addStringOption((opt) =>
       opt
         .setName('nombre')
-        .setDescription('Nombre o alias del Among Tuber')
+        .setDescription('Nombre, alias o ID (ej: El.VegEtal, Ma,r pSus)')
         .setRequired(true)
     )
 ].map((cmd) => cmd.toJSON());
@@ -138,7 +172,7 @@ client.on('interactionCreate', async (interaction) => {
   }
 
   if (interaction.commandName === 'dex') {
-    const query = interaction.options.getString('nombre', true).trim().toLowerCase();
+    const rawQuery = interaction.options.getString('nombre', true).trim();
     const tubers = loadTubers();
 
     if (tubers.length === 0) {
@@ -149,14 +183,11 @@ client.on('interactionCreate', async (interaction) => {
       return;
     }
 
-    const found = tubers.find((t) => {
-      const names = [t.nombre, ...(t.alias || [])].map((n) => String(n).toLowerCase());
-      return names.some((n) => n === query || n.includes(query));
-    });
+    const found = findTuber(tubers, rawQuery);
 
     if (!found) {
       await safeRespond(interaction, 'reply', {
-        content: `No encontre "${query}" en la v1.00.`,
+        content: `No encontre "${rawQuery}" en la v1.00.`,
         flags: MessageFlags.Ephemeral
       });
       return;
