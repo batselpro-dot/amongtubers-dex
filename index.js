@@ -1,229 +1,491 @@
-const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const http = require('http');
 const {
   Client,
   GatewayIntentBits,
-  SlashCommandBuilder,
   REST,
   Routes,
+  SlashCommandBuilder,
+  PermissionFlagsBits,
   EmbedBuilder,
-  MessageFlags,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+  AttachmentBuilder,
+  MessageFlags
 } = require('discord.js');
+
 const {
   connectDB,
-  getOrCreatePlayer,
-  addFrijoles,
-  addCharacterToCollection,
+  GuildConfig,
+  getOrCreateGuildConfig,
+  getOrCreateUser
 } = require('./db');
 
-const PORT = process.env.PORT || 3000;
-const TOKEN = process.env.DISCORD_TOKEN;
-const CLIENT_ID = process.env.CLIENT_ID;
+const COLORS = {
+  GRAY: 0x95a5a6,
+  GREEN: 0x57f287,
+  RED: 0xed4245
+};
 
-const dataPath = path.join(__dirname, 'data.json');
-let catalog = [];
+const SPAWN_TIMEOUT_MS = 2 * 60 * 1000; // 2 minutos
+const MAX_FAILED_ATTEMPTS = 6;
+const COMMENT_SPAWN_CHANCE = 0.0125; // 1.25%
 
-function loadCatalog() {
+function loadTubersData() {
+  const dataPath = path.join(__dirname, 'data.json');
   if (!fs.existsSync(dataPath)) {
-    console.warn('[CATALOG] No se encontró data.json en la raíz.');
-    return [];
+    return [
+      { id: 'sr-heimer', name: 'Sr Heimer', rarity: 'Épico', value: 120, sprite: 'sr_heimer.png' }
+    ];
   }
-  try {
-    const raw = fs.readFileSync(dataPath, 'utf8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : Object.values(parsed || {});
-  } catch (err) {
-    console.error('[CATALOG] Error al leer data.json:', err.message);
-    return [];
-  }
+  const raw = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
+  return Array.isArray(raw) ? raw : raw.tubers || [];
 }
 
-catalog = loadCatalog();
+const TUBERS = loadTubersData();
 
-http
-  .createServer((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('OK');
-  })
-  .listen(PORT, () => {
-    console.log(`[HTTP] Escuchando en puerto ${PORT}`);
+// Estado en memoria de spawns activos por guildId
+const activeSpawns = new Map();
+
+function getRandomSpawnDelayMs() {
+  const minMs = 7 * 60 * 1000;
+  const maxMs = 180 * 60 * 1000;
+  return Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
+}
+
+function normalizeName(str) {
+  return String(str || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function buildSpawnEmbed(tuber, status, extraText = '') {
+  const color =
+    status === 'CLAIMED' ? COLORS.GREEN : status === 'EXPIRED' ? COLORS.RED : COLORS.GRAY;
+
+  const description =
+    status === 'ACTIVE'
+      ? '¡Un **AmongTuber** salvaje ha aparecido! Pulsa **Reclamar** y escribe su nombre exacto.\nTienes **2 minutos** y máximo **6 intentos**.'
+      : extraText;
+
+  const embed = new EmbedBuilder()
+    .setTitle('¿Quién es este AmongTuber?')
+    .setDescription(description)
+    .setColor(color)
+    .setTimestamp();
+
+  const files = [];
+  if (tuber.sprite) {
+    const spritePath = path.join(__dirname, tuber.sprite);
+    if (fs.existsSync(spritePath)) {
+      const fileName = path.basename(spritePath);
+      embed.setImage(`attachment://${fileName}`);
+      files.push(new AttachmentBuilder(spritePath, { name: fileName }));
+    }
+  }
+
+  return { embed, files };
+}
+
+function buildClaimRow(spawnId, disabled = false) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`claim_btn:${spawnId}`)
+      .setLabel(disabled ? 'Reclamo cerrado' : 'Reclamar')
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(disabled)
+  );
+}
+
+async function scheduleNextSpawn(client, guildId, delayMs = getRandomSpawnDelayMs()) {
+  const current = activeSpawns.get(guildId);
+  if (current?.timer) clearTimeout(current.timer);
+
+  const nextSpawnAt = Date.now() + delayMs;
+  await GuildConfig.findOneAndUpdate(
+    { guildId },
+    { $set: { hasActiveSpawn: false, nextSpawnAt } },
+    { upsert: true }
+  );
+
+  const timer = setTimeout(async () => {
+    try {
+      await trySpawnInGuild(client, guildId, 'timer');
+    } catch (err) {
+      console.error('[SPAWN TIMER ERROR]', err);
+    }
+  }, delayMs);
+
+  activeSpawns.set(guildId, { ...(current || {}), timer, active: false });
+}
+
+async function finishSpawn(client, guildId, outcome, claimerTag = null) {
+  const state = activeSpawns.get(guildId);
+  if (!state || !state.active) return;
+
+  state.active = false;
+  if (state.timeoutHandle) clearTimeout(state.timeoutHandle);
+
+  const isClaimed = outcome === 'CLAIMED';
+  const finalText = isClaimed
+    ? `¡**${claimerTag}** reclamó a **${state.tuber.name}**!`
+    : `Nadie logró reclamar a **${state.tuber.name}** a tiempo o se agotaron los ${MAX_FAILED_ATTEMPTS} intentos.`;
+
+  const { embed } = buildSpawnEmbed(
+    state.tuber,
+    isClaimed ? 'CLAIMED' : 'EXPIRED',
+    finalText
+  );
+
+  try {
+    await state.message.edit({
+      embeds: [embed],
+      components: [buildClaimRow(state.spawnId, true)]
+    });
+  } catch (err) {
+    console.error('[SPAWN EDIT ERROR]', err);
+  }
+
+  activeSpawns.delete(guildId);
+  await scheduleNextSpawn(client, guildId);
+}
+
+async function trySpawnInGuild(client, guildId, trigger = 'timer') {
+  const existing = activeSpawns.get(guildId);
+  if (existing?.active) return false;
+
+  const config = await getOrCreateGuildConfig(guildId);
+  if (!config.spawnChannelId || config.hasActiveSpawn) return false;
+  if (trigger === 'timer' && Date.now() < config.nextSpawnAt) return false;
+  if (!TUBERS.length) return false;
+
+  const tuber = TUBERS[Math.floor(Math.random() * TUBERS.length)];
+  const channel = await client.channels.fetch(config.spawnChannelId).catch(() => null);
+  if (!channel || !channel.isTextBased()) return false;
+
+  const spawnId = `${guildId}_${Date.now()}`;
+  const { embed, files } = buildSpawnEmbed(tuber, 'ACTIVE');
+
+  const message = await channel.send({
+    embeds: [embed],
+    files,
+    components: [buildClaimRow(spawnId, false)]
   });
 
-const client = new Client({
-  intents: [GatewayIntentBits.Guilds],
-});
+  await GuildConfig.findOneAndUpdate(
+    { guildId },
+    { $set: { hasActiveSpawn: true } }
+  );
 
-client.on('error', (err) => {
-  console.error('[DISCORD ERROR]', err.message);
-});
+  const prevTimer = existing?.timer;
+  if (prevTimer) clearTimeout(prevTimer);
 
-process.on('unhandledRejection', (err) => {
-  console.error('[UNHANDLED REJECTION]', err);
-});
+  const timeoutHandle = setTimeout(() => {
+    finishSpawn(client, guildId, 'EXPIRED').catch(console.error);
+  }, SPAWN_TIMEOUT_MS);
 
-process.on('uncaughtException', (err) => {
-  console.error('[UNCAUGHT EXCEPTION]', err);
-});
+  activeSpawns.set(guildId, {
+    spawnId,
+    guildId,
+    tuber,
+    message,
+    active: true,
+    failedAttempts: 0,
+    timeoutHandle,
+    timer: null
+  });
 
-async function safeDefer(interaction, ephemeral = false) {
-  try {
-    if (interaction.deferred || interaction.replied) return;
-    await interaction.deferReply(ephemeral ? { flags: MessageFlags.Ephemeral } : {});
-  } catch (err) {
-    if (err?.code === 10062 || err?.code === 40060) return;
-    throw err;
-  }
-}
-
-async function safeReply(interaction, payload) {
-  try {
-    if (interaction.deferred || interaction.replied) {
-      return await interaction.editReply(payload);
-    }
-    return await interaction.reply(payload);
-  } catch (err) {
-    if (err?.code === 10062 || err?.code === 40060) return;
-    throw err;
-  }
+  return true;
 }
 
 const commands = [
   new SlashCommandBuilder()
-    .setName('dex')
-    .setDescription('Muestra tu colección de AmongTubers Dex y tus Frijoles.'),
+    .setName('autorizar-canal')
+    .setDescription('Autoriza el único canal donde aparecerán los AmongTubers.')
+    .addChannelOption((opt) =>
+      opt
+        .setName('canal')
+        .setDescription('Canal de texto para los spawns')
+        .setRequired(true)
+    )
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+
   new SlashCommandBuilder()
     .setName('frijoles')
-    .setDescription('Reclama o consulta tus Frijoles.'),
+    .setDescription('Consulta tu saldo actual de Frijoles.'),
+
   new SlashCommandBuilder()
-    .setName('reclamar')
-    .setDescription('Agrega un personaje por su ID (ejemplo: 3f, 1s) a tu colección.')
+    .setName('vender')
+    .setDescription('Vende una unidad de un AmongTuber de tu colección por Frijoles.')
     .addStringOption((opt) =>
       opt
-        .setName('id')
-        .setDescription('ID del personaje en data.json')
+        .setName('nombre')
+        .setDescription('Nombre del AmongTuber a vender')
         .setRequired(true)
     ),
-].map((cmd) => cmd.toJSON());
 
-async function registerSlashCommands() {
-  if (!TOKEN || !CLIENT_ID) {
-    console.warn('[SLASH] Falta DISCORD_TOKEN o CLIENT_ID; se omite registro REST.');
-    return;
-  }
-  const rest = new REST({ version: '10' }).setToken(TOKEN);
-  await rest.put(Routes.applicationCommands(CLIENT_ID), { body: commands });
-  console.log('[SLASH] Comandos globales registrados.');
+  new SlashCommandBuilder()
+    .setName('dex')
+    .setDescription('Muestra tu colección de AmongTubers.')
+].map((c) => c.toJSON());
+
+function startHttpServer() {
+  const port = Number(process.env.PORT || 10000);
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('AmongTubers Dex OK');
+  });
+  server.listen(port, () => {
+    console.log(`[HTTP] Escuchando en puerto ${port}`);
+  });
 }
 
-function findCharacterById(id) {
-  const clean = String(id || '').trim().toLowerCase();
-  return catalog.find((item) => String(item?.id || '').toLowerCase() === clean) || null;
-}
+async function main() {
+  startHttpServer();
 
-function resolveSpriteFile(character) {
-  const candidates = [
-    character?.sprite,
-    character?.image,
-    character?.id ? `${character.id}.png` : null,
-  ].filter(Boolean);
+  const token = process.env.DISCORD_TOKEN;
+  const clientId = process.env.CLIENT_ID;
+  const mongoUri = process.env.MONGODB_URI;
 
-  for (const name of candidates) {
-    const fullPath = path.join(__dirname, path.basename(name));
-    if (fs.existsSync(fullPath)) return fullPath;
+  if (!token || !clientId) {
+    throw new Error('Faltan DISCORD_TOKEN o CLIENT_ID en el entorno.');
   }
-  return null;
-}
 
-client.on('interactionCreate', async (interaction) => {
-  if (!interaction.isChatInputCommand()) return;
+  await connectDB(mongoUri);
 
-  try {
-    if (interaction.commandName === 'dex') {
-      await safeDefer(interaction, false);
-      const player = await getOrCreatePlayer(interaction.user.id);
-      const list =
-        player.coleccion.length > 0
-          ? player.coleccion.map((id) => `\`${id}\``).join(', ')
-          : 'Sin personajes aún.';
-
-      const embed = new EmbedBuilder()
-        .setTitle(`AmongTubers Dex — ${interaction.user.username}`)
-        .setColor(0x00a8ff)
-        .addFields(
-          { name: 'Frijoles', value: `${player.frijoles} 🫘`, inline: true },
-          { name: 'Total', value: `${player.coleccion.length}/${catalog.length || 25}`, inline: true },
-          { name: 'Colección', value: list }
-        );
-
-      await safeReply(interaction, { embeds: [embed] });
-      return;
-    }
-
-    if (interaction.commandName === 'frijoles') {
-      await safeDefer(interaction, false);
-      const reward = 25;
-      const player = await addFrijoles(interaction.user.id, reward);
-      await safeReply(
-        interaction,
-        `Recibiste **+${reward} Frijoles 🫘**. Saldo actual: **${player.frijoles} 🫘**.`
-      );
-      return;
-    }
-
-    if (interaction.commandName === 'reclamar') {
-      await safeDefer(interaction, false);
-      const rawId = interaction.options.getString('id', true);
-      const character = findCharacterById(rawId);
-
-      if (!character) {
-        await safeReply(interaction, {
-          content: `No encontré el ID \`${rawId}\` en \`data.json\`.`,
-          flags: MessageFlags.Ephemeral,
-        });
-        return;
-      }
-
-      const player = await addCharacterToCollection(interaction.user.id, String(character.id));
-      const spritePath = resolveSpriteFile(character);
-      const embed = new EmbedBuilder()
-        .setTitle(`${character.name || character.id} (\`${character.id}\`)`)
-        .setDescription(`Agregado a la colección de **${interaction.user.username}**.`)
-        .setColor(0xff9f1a);
-
-      const payload = { embeds: [embed] };
-      if (spritePath) {
-        const fileName = path.basename(spritePath);
-        embed.setImage(`attachment://${fileName}`);
-        payload.files = [{ attachment: spritePath, name: fileName }];
-      }
-
-      await safeReply(interaction, payload);
-    }
-  } catch (err) {
-    console.error('[INTERACTION ERROR]', err);
-    await safeReply(interaction, {
-      content: 'Ocurrió un error al procesar el comando.',
-      flags: MessageFlags.Ephemeral,
-    });
-  }
-});
-
-async function startBot() {
-  if (!TOKEN) {
-    throw new Error('Falta DISCORD_TOKEN en variables de entorno.');
-  }
-  await connectDB();
-  await registerSlashCommands();
-
-  client.once('clientReady', () => {
-    console.log(`[BOT] Conectado como ${client.user.tag}`);
+  const client = new Client({
+    intents: [
+      GatewayIntentBits.Guilds,
+      GatewayIntentBits.GuildMessages,
+      GatewayIntentBits.MessageContent
+    ]
   });
 
-  await client.login(TOKEN);
+  client.once('ready', async () => {
+    console.log(`[BOT] Conectado como ${client.user.tag}`);
+
+    const rest = new REST({ version: '10' }).setToken(token);
+    await rest.put(Routes.applicationCommands(clientId), { body: commands });
+    console.log('[SLASH] Comandos globales registrados.');
+
+    const configs = await GuildConfig.find({ spawnChannelId: { $ne: null } });
+    for (const cfg of configs) {
+      await GuildConfig.updateOne({ _id: cfg._id }, { $set: { hasActiveSpawn: false } });
+      const remaining = Math.max(5000, (cfg.nextSpawnAt || 0) - Date.now());
+      await scheduleNextSpawn(client, cfg.guildId, remaining);
+    }
+  });
+
+  client.on('messageCreate', async (message) => {
+    if (!message.guild || message.author.bot) return;
+
+    const config = await getOrCreateGuildConfig(message.guild.id);
+    if (!config.spawnChannelId || config.hasActiveSpawn) return;
+    if (message.channel.id !== config.spawnChannelId) return;
+
+    if (Math.random() < COMMENT_SPAWN_CHANCE) {
+      await trySpawnInGuild(client, message.guild.id, 'comment').catch(console.error);
+    }
+  });
+
+  client.on('interactionCreate', async (interaction) => {
+    try {
+      if (interaction.isChatInputCommand()) {
+        if (interaction.commandName === 'autorizar-canal') {
+          const channel = interaction.options.getChannel('canal', true);
+          if (!channel.isTextBased()) {
+            return interaction.reply({
+              content: 'Selecciona un canal de texto válido.',
+              flags: MessageFlags.Ephemeral
+            });
+          }
+
+          const guildId = interaction.guildId;
+          const prev = activeSpawns.get(guildId);
+          if (prev?.timeoutHandle) clearTimeout(prev.timeoutHandle);
+          if (prev?.timer) clearTimeout(prev.timer);
+          activeSpawns.delete(guildId);
+
+          await GuildConfig.findOneAndUpdate(
+            { guildId },
+            {
+              $set: {
+                spawnChannelId: channel.id,
+                hasActiveSpawn: false,
+                nextSpawnAt: Date.now() + getRandomSpawnDelayMs()
+              }
+            },
+            { upsert: true }
+          );
+
+          await scheduleNextSpawn(client, guildId);
+
+          return interaction.reply({
+            content: `Canal autorizado para spawns: <#${channel.id}>. Es el único canal activo para este servidor.`,
+            flags: MessageFlags.Ephemeral
+          });
+        }
+
+        if (interaction.commandName === 'frijoles') {
+          const userDoc = await getOrCreateUser(interaction.user.id);
+          return interaction.reply({
+            content: `🫘 **${interaction.user.username}**, tu saldo actual es de **${userDoc.frijoles}** Frijoles.`
+          });
+        }
+
+        if (interaction.commandName === 'vender') {
+          const targetQuery = normalizeName(interaction.options.getString('nombre', true));
+          const userDoc = await getOrCreateUser(interaction.user.id);
+
+          const itemIndex = userDoc.collection.findIndex(
+            (entry) =>
+              normalizeName(entry.name) === targetQuery ||
+              normalizeName(entry.tubersId) === targetQuery
+          );
+
+          if (itemIndex === -1 || userDoc.collection[itemIndex].count <= 0) {
+            return interaction.reply({
+              content: 'No tienes ese AmongTuber en tu colección para vender.',
+              flags: MessageFlags.Ephemeral
+            });
+          }
+
+          const item = userDoc.collection[itemIndex];
+          const payout = Math.max(10, Number(item.value || 25));
+
+          item.count -= 1;
+          if (item.count <= 0) {
+            userDoc.collection.splice(itemIndex, 1);
+          }
+          userDoc.frijoles += payout;
+          await userDoc.save();
+
+          return interaction.reply({
+            content: `Vendiste **${item.name}** por **${payout}** Frijoles 🫘. Saldo actual: **${userDoc.frijoles}**.`
+          });
+        }
+
+        if (interaction.commandName === 'dex') {
+          const userDoc = await getOrCreateUser(interaction.user.id);
+          if (!userDoc.collection.length) {
+            return interaction.reply({
+              content: 'Tu colección está vacía. ¡Reclama un AmongTuber cuando aparezca!'
+            });
+          }
+
+          const lines = userDoc.collection.map(
+            (entry) => `• **${entry.name}** (${entry.rarity}) ×${entry.count}`
+          );
+          return interaction.reply({
+            content: `**Colección de ${interaction.user.username}:**\n${lines.join('\n')}`
+          });
+        }
+      }
+
+      if (interaction.isButton() && interaction.customId.startsWith('claim_btn:')) {
+        const spawnId = interaction.customId.split(':')[1];
+        const state = activeSpawns.get(interaction.guildId);
+
+        if (!state || !state.active || state.spawnId !== spawnId) {
+          return interaction.reply({
+            content: 'Este spawn ya no está disponible.',
+            flags: MessageFlags.Ephemeral
+          });
+        }
+
+        const modal = new ModalBuilder()
+          .setCustomId(`claim_modal:${spawnId}`)
+          .setTitle('Reclamar AmongTuber');
+
+        const input = new TextInputBuilder()
+          .setCustomId('tuber_name_input')
+          .setLabel('Escribe el nombre del AmongTuber')
+          .setStyle(TextInputStyle.Short)
+          .setRequired(true);
+
+        modal.addComponents(new ActionRowBuilder().addComponents(input));
+        return interaction.showModal(modal);
+      }
+
+      if (interaction.isModalSubmit() && interaction.customId.startsWith('claim_modal:')) {
+        const spawnId = interaction.customId.split(':')[1];
+        const state = activeSpawns.get(interaction.guildId);
+
+        if (!state || !state.active || state.spawnId !== spawnId) {
+          return interaction.reply({
+            content: 'Este spawn ya cerró.',
+            flags: MessageFlags.Ephemeral
+          });
+        }
+
+        const guess = normalizeName(interaction.fields.getTextInputValue('tuber_name_input'));
+        const expected = normalizeName(state.tuber.name);
+
+        if (guess === expected) {
+          const userDoc = await getOrCreateUser(interaction.user.id);
+          const existingEntry = userDoc.collection.find(
+            (e) => normalizeName(e.name) === expected
+          );
+
+          if (existingEntry) {
+            existingEntry.count += 1;
+          } else {
+            userDoc.collection.push({
+              tubersId: state.tuber.id || expected,
+              name: state.tuber.name,
+              rarity: state.tuber.rarity || 'Común',
+              value: state.tuber.value || 25,
+              count: 1
+            });
+          }
+
+          await userDoc.save();
+          await finishSpawn(client, interaction.guildId, 'CLAIMED', interaction.user.tag);
+
+          return interaction.reply({
+            content: `¡Felicidades! Reclamaste a **${state.tuber.name}**.`,
+            flags: MessageFlags.Ephemeral
+          });
+        }
+
+        state.failedAttempts += 1;
+        const remaining = MAX_FAILED_ATTEMPTS - state.failedAttempts;
+
+        if (remaining <= 0) {
+          await finishSpawn(client, interaction.guildId, 'EXPIRED');
+          return interaction.reply({
+            content: 'Se agotaron los 6 intentos. El AmongTuber se ha escapado.',
+            flags: MessageFlags.Ephemeral
+          });
+        }
+
+        return interaction.reply({
+          content: `Nombre incorrecto. Te quedan **${remaining}** intento(s).`,
+          flags: MessageFlags.Ephemeral
+        });
+      }
+    } catch (err) {
+      console.error('[INTERACTION ERROR]', err);
+      if (interaction.isRepliable() && !interaction.replied && !interaction.deferred) {
+        await interaction.reply({
+          content: 'Ocurrió un error al procesar la interacción.',
+          flags: MessageFlags.Ephemeral
+        }).catch(() => {});
+      }
+    }
+  });
+
+  await client.login(token);
 }
 
-startBot().catch((err) => {
-  console.error('[STARTUP ERROR]', err.message);
+main().catch((err) => {
+  console.error('[STARTUP ERROR]', err.message || err);
   process.exit(1);
 });
