@@ -1,3 +1,4 @@
+// db.js
 const mongoose = require('mongoose');
 
 const guildConfigSchema = new mongoose.Schema(
@@ -14,7 +15,7 @@ const userDexSchema = new mongoose.Schema(
   {
     userId: { type: String, required: true, unique: true },
     frijoles: { type: Number, default: 0 },
-    collection: [
+    tubers: [
       {
         tubersId: { type: String, required: true },
         name: { type: String, required: true },
@@ -24,7 +25,7 @@ const userDexSchema = new mongoose.Schema(
       }
     ]
   },
-  { timestamps: true }
+  { timestamps: true, suppressReservedKeysWarning: true }
 );
 
 const GuildConfig = mongoose.models.GuildConfig || mongoose.model('GuildConfig', guildConfigSchema);
@@ -48,7 +49,7 @@ async function getOrCreateGuildConfig(guildId) {
 async function getOrCreateUser(userId) {
   return UserDex.findOneAndUpdate(
     { userId },
-    { $setOnInsert: { userId, frijoles: 0, collection: [] } },
+    { $setOnInsert: { userId, frijoles: 0, tubers: [] } },
     { upsert: true, new: true }
   );
 }
