@@ -1,0 +1,12 @@
+{
+  "name": "amongtubers-dex",
+  "version": "1.0.0",
+  "description": "Bot clon de Ballsdex con tematica de Among Tubers",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.16.3"
+  }
+}
