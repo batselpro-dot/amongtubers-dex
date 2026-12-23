@@ -86,6 +86,21 @@ function isValidTuberGuess(guess, tuber) {
   return candidates.has(normalizedGuess);
 }
 
+function findTuberByQuery(query) {
+  const norm = normalizeName(query);
+  if (!norm) return null;
+  return (
+    TUBERS.find((t) => {
+      if (normalizeName(t.name) === norm) return true;
+      if (normalizeName(t.id) === norm) return true;
+      if (Array.isArray(t.aliases) && t.aliases.some((a) => normalizeName(a) === norm)) {
+        return true;
+      }
+      return false;
+    }) || null
+  );
+}
+
 function buildSpawnEmbed(tuber, status, extraText = '') {
   const color =
     status === 'CLAIMED' ? COLORS.GREEN : status === 'EXPIRED' ? COLORS.RED : COLORS.GRAY;
@@ -177,16 +192,23 @@ async function finishSpawn(client, guildId, outcome, claimerTag = null) {
   await scheduleNextSpawn(client, guildId);
 }
 
-async function trySpawnInGuild(client, guildId, trigger = 'timer') {
+async function trySpawnInGuild(client, guildId, trigger = 'timer', forcedTuber = null) {
   const existing = activeSpawns.get(guildId);
-  if (existing?.active) return false;
+  if (existing?.active && trigger !== 'admin') return false;
 
   const config = await getOrCreateGuildConfig(guildId);
-  if (!config.spawnChannelId || config.hasActiveSpawn) return false;
+  if (!config.spawnChannelId) return false;
+  if (trigger !== 'admin' && config.hasActiveSpawn) return false;
   if (trigger === 'timer' && Date.now() < config.nextSpawnAt) return false;
   if (!TUBERS.length) return false;
 
-  const tuber = TUBERS[Math.floor(Math.random() * TUBERS.length)];
+  if (trigger === 'admin' && existing?.active) {
+    if (existing.timeoutHandle) clearTimeout(existing.timeoutHandle);
+    existing.active = false;
+    activeSpawns.delete(guildId);
+  }
+
+  const tuber = forcedTuber || TUBERS[Math.floor(Math.random() * TUBERS.length)];
   const channel = await client.channels.fetch(config.spawnChannelId).catch(() => null);
   if (!channel || !channel.isTextBased()) return false;
 
@@ -236,6 +258,22 @@ const commands = [
         .setRequired(true)
     )
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+
+  new SlashCommandBuilder()
+    .setName('spawnear')
+    .setDescription('Fuerza la aparición de un AmongTuber usando la clave secreta.')
+    .addStringOption((opt) =>
+      opt
+        .setName('clave')
+        .setDescription('Contraseña de 14 caracteres')
+        .setRequired(true)
+    )
+    .addStringOption((opt) =>
+      opt
+        .setName('nombre')
+        .setDescription('Nombre o alias del AmongTuber (opcional)')
+        .setRequired(false)
+    ),
 
   new SlashCommandBuilder()
     .setName('frijoles')
@@ -365,6 +403,52 @@ async function main() {
 
           return safeReply(interaction, {
             content: `Canal autorizado para spawns: <#${channel.id}>. Es el único canal activo para este servidor.`,
+            flags: MessageFlags.Ephemeral
+          });
+        }
+
+        if (interaction.commandName === 'spawnear') {
+          const adminPassword = process.env.SPAWN_PASSWORD;
+          if (!adminPassword) {
+            return safeReply(interaction, {
+              content: 'Falta configurar `SPAWN_PASSWORD` en Render.',
+              flags: MessageFlags.Ephemeral
+            });
+          }
+
+          const clave = interaction.options.getString('clave', true);
+          if (clave !== adminPassword) {
+            return safeReply(interaction, {
+              content: 'Contraseña incorrecta.',
+              flags: MessageFlags.Ephemeral
+            });
+          }
+
+          const requestedName = interaction.options.getString('nombre');
+          let forcedTuber = null;
+
+          if (requestedName) {
+            forcedTuber = findTuberByQuery(requestedName);
+            if (!forcedTuber) {
+              return safeReply(interaction, {
+                content: `No encontré ningún AmongTuber llamado **${requestedName}** en \`data.json\`.`,
+                flags: MessageFlags.Ephemeral
+              });
+            }
+          }
+
+          const spawned = await trySpawnInGuild(client, interaction.guildId, 'admin', forcedTuber);
+          if (!spawned) {
+            return safeReply(interaction, {
+              content: 'Primero autoriza un canal con `/autorizar-canal` antes de spawnear.',
+              flags: MessageFlags.Ephemeral
+            });
+          }
+
+          return safeReply(interaction, {
+            content: forcedTuber
+              ? `Spawn forzado de **${forcedTuber.name}** enviado.`
+              : 'Spawn aleatorio forzado enviado.',
             flags: MessageFlags.Ephemeral
           });
         }
