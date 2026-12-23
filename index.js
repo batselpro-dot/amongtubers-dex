@@ -388,7 +388,7 @@ const commands = [
         .setDescription('Canal de texto para los spawns')
         .setRequired(true)
     )
-    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
 
   new SlashCommandBuilder()
     .setName('spawnear')
@@ -536,6 +536,13 @@ async function main() {
 
       if (interaction.isChatInputCommand()) {
         if (interaction.commandName === 'autorizar-canal') {
+          if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+            return safeReply(interaction, {
+              content: 'Necesitas el permiso de **Gestionar servidor** para usar este comando.',
+              flags: MessageFlags.Ephemeral
+            });
+          }
+
           const channel = interaction.options.getChannel('canal', true);
           if (!channel.isTextBased()) {
             return safeReply(interaction, {
