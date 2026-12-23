@@ -408,19 +408,19 @@ async function main() {
         }
 
         if (interaction.commandName === 'spawnear') {
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
           const adminPassword = process.env.SPAWN_PASSWORD;
           if (!adminPassword) {
             return safeReply(interaction, {
-              content: 'Falta configurar `SPAWN_PASSWORD` en Render.',
-              flags: MessageFlags.Ephemeral
+              content: 'Falta configurar `SPAWN_PASSWORD` en Render.'
             });
           }
 
           const clave = interaction.options.getString('clave', true);
           if (clave !== adminPassword) {
             return safeReply(interaction, {
-              content: 'Contraseña incorrecta.',
-              flags: MessageFlags.Ephemeral
+              content: 'Contraseña incorrecta.'
             });
           }
 
@@ -431,8 +431,7 @@ async function main() {
             forcedTuber = findTuberByQuery(requestedName);
             if (!forcedTuber) {
               return safeReply(interaction, {
-                content: `No encontré ningún AmongTuber llamado **${requestedName}** en \`data.json\`.`,
-                flags: MessageFlags.Ephemeral
+                content: `No encontré ningún AmongTuber llamado **${requestedName}** en \`data.json\`.`
               });
             }
           }
@@ -440,16 +439,14 @@ async function main() {
           const spawned = await trySpawnInGuild(client, interaction.guildId, 'admin', forcedTuber);
           if (!spawned) {
             return safeReply(interaction, {
-              content: 'Primero autoriza un canal con `/autorizar-canal` antes de spawnear.',
-              flags: MessageFlags.Ephemeral
+              content: 'Primero autoriza un canal con `/autorizar-canal` antes de spawnear.'
             });
           }
 
           return safeReply(interaction, {
             content: forcedTuber
               ? `Spawn forzado de **${forcedTuber.name}** enviado.`
-              : 'Spawn aleatorio forzado enviado.',
-            flags: MessageFlags.Ephemeral
+              : 'Spawn aleatorio forzado enviado.'
           });
         }
 
