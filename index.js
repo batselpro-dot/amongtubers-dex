@@ -71,7 +71,7 @@ function normalizeTuberEntry(raw, idx = 0) {
   return {
     id: String(id),
     name: String(name),
-    aliases: aliases.map((a) => String(a)),
+    aliases: aliases.map((a) => String(a)).filter(Boolean),
     rarity: String(rarity),
     emojiRarity: String(emojiRarity),
     spawnWeight: Number.isFinite(spawnWeight) && spawnWeight > 0 ? spawnWeight : 1,
@@ -113,6 +113,22 @@ function loadTubersData() {
   const raw = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
   const list = extractRawTubersList(raw);
   return list.map((item, i) => normalizeTuberEntry(item, i));
+}
+
+function formatTuberChoiceLabel(tuber) {
+  const seen = new Set();
+  const parts = [];
+  for (const rawPart of [tuber.name, ...(tuber.aliases || [])]) {
+    const clean = String(rawPart || '').trim();
+    if (!clean) continue;
+    const key = normalizeName(clean);
+    if (!seen.has(key)) {
+      seen.add(key);
+      parts.push(clean);
+    }
+  }
+  const label = `${parts.join('/')} (ID: ${tuber.id})`;
+  return label.length > 100 ? `${label.slice(0, 97)}...` : label;
 }
 
 let TUBERS = loadTubersData();
@@ -357,8 +373,9 @@ const commands = [
     .addStringOption((opt) =>
       opt
         .setName('nombre')
-        .setDescription('Nombre o alias del AmongTuber (opcional)')
+        .setDescription('Elige de la lista (o escribe "lista" para ver todos)')
         .setRequired(false)
+        .setAutocomplete(true)
     ),
 
   new SlashCommandBuilder()
@@ -457,6 +474,29 @@ async function main() {
 
   client.on('interactionCreate', async (interaction) => {
     try {
+      if (interaction.isAutocomplete()) {
+        if (interaction.commandName === 'spawnear') {
+          const focused = interaction.options.getFocused(true);
+          if (focused.name === 'nombre') {
+            TUBERS = loadTubersData();
+            const query = normalizeName(focused.value);
+            const matches = TUBERS.filter((tuber) => {
+              if (!query) return true;
+              const label = normalizeName(formatTuberChoiceLabel(tuber));
+              return label.includes(query);
+            }).slice(0, 25);
+
+            await interaction.respond(
+              matches.map((tuber) => ({
+                name: formatTuberChoiceLabel(tuber),
+                value: tuber.id
+              }))
+            );
+          }
+        }
+        return;
+      }
+
       if (interaction.isChatInputCommand()) {
         if (interaction.commandName === 'autorizar-canal') {
           const channel = interaction.options.getChannel('canal', true);
@@ -511,6 +551,14 @@ async function main() {
           }
 
           const requestedName = interaction.options.getString('nombre');
+          if (requestedName && normalizeName(requestedName) === 'lista') {
+            TUBERS = loadTubersData();
+            const allLines = TUBERS.map((t) => formatTuberChoiceLabel(t));
+            return safeReply(interaction, {
+              content: `**Lista de AmongTubers (${TUBERS.length}):**\n${allLines.join('\n')}`
+            });
+          }
+
           let forcedTuber = null;
 
           if (requestedName) {
@@ -531,7 +579,7 @@ async function main() {
 
           return safeReply(interaction, {
             content: forcedTuber
-              ? `Spawn forzado de **${forcedTuber.name}** enviado.`
+              ? `Spawn forzado de **${formatTuberChoiceLabel(forcedTuber)}** enviado.`
               : 'Spawn aleatorio forzado enviado.'
           });
         }
