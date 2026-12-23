@@ -32,15 +32,22 @@ const COLORS = {
   RED: 0xed4245
 };
 
-const SPAWN_TIMEOUT_MS = 2 * 60 * 1000; // 2 minutos
+const SPAWN_TIMEOUT_MS = 2 * 60 * 1000;
 const MAX_FAILED_ATTEMPTS = 6;
-const COMMENT_SPAWN_CHANCE = 0.0125; // 1.25%
+const COMMENT_SPAWN_CHANCE = 0.0125;
 
 function loadTubersData() {
   const dataPath = path.join(__dirname, 'data.json');
   if (!fs.existsSync(dataPath)) {
     return [
-      { id: 'sr-heimer', name: 'Sr Heimer', rarity: 'Épico', value: 120, sprite: 'sr_heimer.png' }
+      {
+        id: 'frijolito',
+        name: 'Frijolito',
+        aliases: ['frijolito', 'frijol'],
+        rarity: 'Común',
+        value: 25,
+        sprite: 'frijolito.png'
+      }
     ];
   }
   const raw = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
@@ -48,8 +55,6 @@ function loadTubersData() {
 }
 
 const TUBERS = loadTubersData();
-
-// Estado en memoria de spawns activos por guildId
 const activeSpawns = new Map();
 
 function getRandomSpawnDelayMs() {
@@ -64,6 +69,21 @@ function normalizeName(str) {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
+}
+
+function isValidTuberGuess(guess, tuber) {
+  const normalizedGuess = normalizeName(guess);
+  if (!normalizedGuess) return false;
+
+  const candidates = new Set();
+  if (tuber.name) candidates.add(normalizeName(tuber.name));
+  if (tuber.id) candidates.add(normalizeName(tuber.id));
+  if (Array.isArray(tuber.aliases)) {
+    for (const alias of tuber.aliases) {
+      if (alias) candidates.add(normalizeName(alias));
+    }
+  }
+  return candidates.has(normalizedGuess);
 }
 
 function buildSpawnEmbed(tuber, status, extraText = '') {
@@ -441,20 +461,20 @@ async function main() {
           });
         }
 
-        const guess = normalizeName(interaction.fields.getTextInputValue('tuber_name_input'));
-        const expected = normalizeName(state.tuber.name);
+        const guess = interaction.fields.getTextInputValue('tuber_name_input');
 
-        if (guess === expected) {
+        if (isValidTuberGuess(guess, state.tuber)) {
+          const expectedKey = normalizeName(state.tuber.name || state.tuber.id);
           const userDoc = await getOrCreateUser(interaction.user.id);
           const existingEntry = userDoc.tubers.find(
-            (e) => normalizeName(e.name) === expected
+            (e) => normalizeName(e.name) === expectedKey
           );
 
           if (existingEntry) {
             existingEntry.count += 1;
           } else {
             userDoc.tubers.push({
-              tubersId: state.tuber.id || expected,
+              tubersId: state.tuber.id || expectedKey,
               name: state.tuber.name,
               rarity: state.tuber.rarity || 'Común',
               value: state.tuber.value || 25,
