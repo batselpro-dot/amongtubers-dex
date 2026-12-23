@@ -50,6 +50,7 @@ function normalizeTuberEntry(raw, idx = 0) {
     raw?.nombre ||
     raw?.title ||
     raw?.label ||
+    raw?.creator ||
     `AmongTuber_${idx + 1}`;
   const id = raw?.id || raw?.tubersId || normalizeName(name) || `tuber_${idx + 1}`;
   const aliases = Array.isArray(raw?.aliases)
@@ -71,22 +72,36 @@ function normalizeTuberEntry(raw, idx = 0) {
   };
 }
 
+function extractRawTubersList(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (Array.isArray(raw?.tubers)) return raw.tubers;
+  if (raw && typeof raw === 'object') {
+    return Object.entries(raw).map(([key, val]) => {
+      if (val && typeof val === 'object') {
+        return { id: val.id || key, name: val.name || key, ...val };
+      }
+      return { id: key, name: key, sprite: String(val || '') };
+    });
+  }
+  return [];
+}
+
 function loadTubersData() {
   const dataPath = path.join(__dirname, 'data.json');
   if (!fs.existsSync(dataPath)) {
     return [
       normalizeTuberEntry({
-        id: 'frijolito',
-        name: 'Frijolito',
-        aliases: ['frijolito', 'frijol'],
+        id: 'fillpila',
+        name: 'Fillpila',
+        aliases: ['fillpila', 'fillpilita', '3f'],
         rarity: 'Común',
         value: 25,
-        sprite: 'frijolito.png'
+        sprite: 'fillpila.png'
       })
     ];
   }
   const raw = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
-  const list = Array.isArray(raw) ? raw : raw.tubers || [];
+  const list = extractRawTubersList(raw);
   return list.map((item, i) => normalizeTuberEntry(item, i));
 }
 
@@ -117,15 +132,24 @@ function isValidTuberGuess(guess, tuber) {
 function findTuberByQuery(query) {
   const norm = normalizeName(query);
   if (!norm) return null;
+
+  const exact = TUBERS.find((t) => {
+    if (normalizeName(t.name) === norm) return true;
+    if (normalizeName(t.id) === norm) return true;
+    if (Array.isArray(t.aliases) && t.aliases.some((a) => normalizeName(a) === norm)) {
+      return true;
+    }
+    return false;
+  });
+  if (exact) return exact;
+
   return (
-    TUBERS.find((t) => {
-      if (normalizeName(t.name) === norm) return true;
-      if (normalizeName(t.id) === norm) return true;
-      if (Array.isArray(t.aliases) && t.aliases.some((a) => normalizeName(a) === norm)) {
-        return true;
-      }
-      return false;
-    }) || null
+    TUBERS.find(
+      (t) =>
+        normalizeName(t.name).includes(norm) ||
+        normalizeName(t.id).includes(norm) ||
+        (Array.isArray(t.aliases) && t.aliases.some((a) => normalizeName(a).includes(norm)))
+    ) || null
   );
 }
 
