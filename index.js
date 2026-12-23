@@ -29,9 +29,11 @@ const {
 const COLORS = {
   GRAY: 0x95a5a6,
   GREEN: 0x57f287,
-  RED: 0xed4245
+  RED: 0xed4245,
+  GOLD: 0xf1c40f
 };
 
+const BATSMANO_EMOJI = '<:Batsmano:1585144826402185226>';
 const SPAWN_TIMEOUT_MS = 2 * 60 * 1000;
 const MAX_FAILED_ATTEMPTS = 6;
 const COMMENT_SPAWN_CHANCE = 0.0125;
@@ -143,6 +145,14 @@ function formatDexLine(tuber) {
   const parts = getUniqueNamesParts(tuber);
   const emojiPart = tuber.emoji ? ` ${tuber.emoji}` : '';
   return `${parts.join('/')} - ID: ${tuber.id}${emojiPart}`;
+}
+
+function formatInventoryLine(entry, catalogEntry) {
+  const merged = catalogEntry || normalizeTuberEntry({ id: entry.tubersId, name: entry.name });
+  const parts = getUniqueNamesParts(merged);
+  const emojiPart = merged.emoji ? ` (${merged.emoji})` : '';
+  const id = merged.id || entry.tubersId || 'xx';
+  return `(${entry.count}) ${parts.join('/')}${emojiPart} - ID: ${id}`;
 }
 
 let TUBERS = loadTubersData();
@@ -411,7 +421,15 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName('dex')
-    .setDescription('Muestra todos los AmongTubers disponibles.')
+    .setDescription('Muestra todos los AmongTubers disponibles.'),
+
+  new SlashCommandBuilder()
+    .setName('inventario')
+    .setDescription('Muestra todos los AmongTubers que tienes en tu colección.'),
+
+  new SlashCommandBuilder()
+    .setName('creditos')
+    .setDescription('Muestra los créditos del creador del bot.')
 ].map((c) => c.toJSON());
 
 function startHttpServer() {
@@ -653,6 +671,40 @@ async function main() {
           const lines = TUBERS.map((tuber) => formatDexLine(tuber));
           return safeReply(interaction, {
             content: lines.join('\n')
+          });
+        }
+
+        if (interaction.commandName === 'inventario') {
+          const userDoc = await getOrCreateUser(interaction.user.id);
+          if (!userDoc.tubers.length) {
+            return safeReply(interaction, {
+              content: 'Tu inventario está vacío. ¡Reclama un AmongTuber cuando aparezca!'
+            });
+          }
+
+          TUBERS = loadTubersData();
+          const lines = userDoc.tubers.map((entry) => {
+            const catalogEntry =
+              findTuberByQuery(entry.tubersId) || findTuberByQuery(entry.name);
+            return formatInventoryLine(entry, catalogEntry);
+          });
+
+          return safeReply(interaction, {
+            content: `**Inventario de ${interaction.user.username}:**\n${lines.join('\n')}`
+          });
+        }
+
+        if (interaction.commandName === 'creditos') {
+          const embed = new EmbedBuilder()
+            .setTitle(`Créditos a Batsmano ${BATSMANO_EMOJI}`)
+            .setDescription(
+              'Creador de **Among-Tubers Dex** en Discord: diseño de rarezas, sprites, emojis personalizados, economía de Frijoles y mantenimiento de servidores.'
+            )
+            .setColor(COLORS.GOLD)
+            .setTimestamp();
+
+          return safeReply(interaction, {
+            embeds: [embed]
           });
         }
       }
