@@ -63,6 +63,7 @@ function normalizeTuberEntry(raw, idx = 0) {
   const sprite = raw?.sprite || raw?.image || raw?.img || '';
   const rarity = raw?.rarity || raw?.rareza || 'Común';
   const emojiRarity = raw?.emojiRarity || raw?.emojiRareza || '';
+  const emoji = raw?.emoji || '';
   const rawValue = raw?.value ?? raw?.frijolesBase ?? raw?.precio ?? 25;
   const value = Number(rawValue);
   const rawWeight = raw?.spawnWeight ?? raw?.pesoSpawn ?? raw?.probabilidad ?? 1;
@@ -74,6 +75,7 @@ function normalizeTuberEntry(raw, idx = 0) {
     aliases: aliases.map((a) => String(a)).filter(Boolean),
     rarity: String(rarity),
     emojiRarity: String(emojiRarity),
+    emoji: String(emoji),
     spawnWeight: Number.isFinite(spawnWeight) && spawnWeight > 0 ? spawnWeight : 1,
     value: Number.isFinite(value) && value > 0 ? value : 25,
     sprite: String(sprite)
@@ -104,6 +106,7 @@ function loadTubersData() {
         alias: ['Fillpila'],
         rareza: 'Legendario',
         emojiRareza: '💛',
+        emoji: '<:Fillpila:1585144816348434613>',
         pesoSpawn: 5,
         frijolesBase: 120,
         sprite: 'Fillpila.jpg'
@@ -115,7 +118,7 @@ function loadTubersData() {
   return list.map((item, i) => normalizeTuberEntry(item, i));
 }
 
-function formatTuberChoiceLabel(tuber) {
+function getUniqueNamesParts(tuber) {
   const seen = new Set();
   const parts = [];
   for (const rawPart of [tuber.name, ...(tuber.aliases || [])]) {
@@ -127,8 +130,19 @@ function formatTuberChoiceLabel(tuber) {
       parts.push(clean);
     }
   }
+  return parts;
+}
+
+function formatTuberChoiceLabel(tuber) {
+  const parts = getUniqueNamesParts(tuber);
   const label = `${parts.join('/')} (ID: ${tuber.id})`;
   return label.length > 100 ? `${label.slice(0, 97)}...` : label;
+}
+
+function formatDexLine(tuber) {
+  const parts = getUniqueNamesParts(tuber);
+  const emojiPart = tuber.emoji ? ` ${tuber.emoji}` : '';
+  return `${parts.join('/')} - ID: ${tuber.id}${emojiPart}`;
 }
 
 let TUBERS = loadTubersData();
@@ -255,7 +269,7 @@ async function scheduleNextSpawn(client, guildId, delayMs = getRandomSpawnDelayM
   activeSpawns.set(guildId, { ...(current || {}), timer, active: false });
 }
 
-async function finishSpawn(client, guildId, outcome, claimerTag = null) {
+async function finishSpawn(client, guildId, outcome, claimerMention = null, customFinalText = null) {
   const state = activeSpawns.get(guildId);
   if (!state || !state.active) return;
 
@@ -263,9 +277,12 @@ async function finishSpawn(client, guildId, outcome, claimerTag = null) {
   if (state.timeoutHandle) clearTimeout(state.timeoutHandle);
 
   const isClaimed = outcome === 'CLAIMED';
-  const finalText = isClaimed
-    ? `¡**${claimerTag}** reclamó a **${state.tuber.name}**!`
-    : `Nadie logró reclamar a **${state.tuber.name}** a tiempo o se agotaron los ${MAX_FAILED_ATTEMPTS} intentos.`;
+  const emojiPart = state.tuber.emoji ? ` ${state.tuber.emoji}` : '';
+  const finalText =
+    customFinalText ||
+    (isClaimed
+      ? `¡${claimerMention} reclamó a **${state.tuber.name}**${emojiPart}!`
+      : `Nadie logró reclamar a **${state.tuber.name}**${emojiPart} a tiempo o se agotaron los ${MAX_FAILED_ATTEMPTS} intentos.`);
 
   const { embed } = buildSpawnEmbed(
     state.tuber,
@@ -394,7 +411,7 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName('dex')
-    .setDescription('Muestra tu colección de AmongTubers.')
+    .setDescription('Muestra todos los AmongTubers disponibles.')
 ].map((c) => c.toJSON());
 
 function startHttpServer() {
@@ -553,7 +570,7 @@ async function main() {
           const requestedName = interaction.options.getString('nombre');
           if (requestedName && normalizeName(requestedName) === 'lista') {
             TUBERS = loadTubersData();
-            const allLines = TUBERS.map((t) => formatTuberChoiceLabel(t));
+            const allLines = TUBERS.map((t) => formatDexLine(t));
             return safeReply(interaction, {
               content: `**Lista de AmongTubers (${TUBERS.length}):**\n${allLines.join('\n')}`
             });
@@ -611,6 +628,7 @@ async function main() {
           const item = userDoc.tubers[itemIndex];
           const catalogEntry = findTuberByQuery(item.name) || findTuberByQuery(item.tubersId);
           const payout = Math.max(10, Number(catalogEntry?.value ?? item.value ?? 25));
+          const emojiPart = catalogEntry?.emoji ? ` ${catalogEntry.emoji}` : '';
 
           item.count -= 1;
           if (item.count <= 0) {
@@ -620,25 +638,21 @@ async function main() {
           await userDoc.save();
 
           return safeReply(interaction, {
-            content: `Vendiste **${item.name}** por **${payout}** Frijoles 🫘. Saldo actual: **${userDoc.frijoles}**.`
+            content: `Vendiste **${item.name}**${emojiPart} por **${payout}** Frijoles 🫘. Saldo actual: **${userDoc.frijoles}**.`
           });
         }
 
         if (interaction.commandName === 'dex') {
-          const userDoc = await getOrCreateUser(interaction.user.id);
-          if (!userDoc.tubers.length) {
+          TUBERS = loadTubersData();
+          if (!TUBERS.length) {
             return safeReply(interaction, {
-              content: 'Tu colección está vacía. ¡Reclama un AmongTuber cuando aparezca!'
+              content: 'No hay AmongTubers cargados en `data.json`.'
             });
           }
 
-          const lines = userDoc.tubers.map((entry) => {
-            const catalogEntry = findTuberByQuery(entry.name) || findTuberByQuery(entry.tubersId);
-            const emoji = catalogEntry?.emojiRarity ? `${catalogEntry.emojiRarity} ` : '';
-            return `• ${emoji}**${entry.name}** (${entry.rarity}) ×${entry.count}`;
-          });
+          const lines = TUBERS.map((tuber) => formatDexLine(tuber));
           return safeReply(interaction, {
-            content: `**Colección de ${interaction.user.username}:**\n${lines.join('\n')}`
+            content: lines.join('\n')
           });
         }
       }
@@ -684,6 +698,8 @@ async function main() {
         if (isValidTuberGuess(guess, state.tuber)) {
           const tuberName = String(state.tuber.name || 'AmongTuber');
           const tuberId = String(state.tuber.id || normalizeName(tuberName) || 'amongtuber');
+          const tuberRarity = String(state.tuber.rarity || 'Común');
+          const emojiPart = state.tuber.emoji ? ` ${state.tuber.emoji}` : '';
           const expectedKey = normalizeName(tuberName);
 
           const userDoc = await getOrCreateUser(interaction.user.id);
@@ -697,18 +713,34 @@ async function main() {
             userDoc.tubers.push({
               tubersId: tuberId,
               name: tuberName,
-              rarity: state.tuber.rarity || 'Común',
+              rarity: tuberRarity,
               value: state.tuber.value || 25,
               count: 1
             });
           }
 
           await userDoc.save();
-          await finishSpawn(client, interaction.guildId, 'CLAIMED', interaction.user.tag);
+
+          const totalCaught = userDoc.tubers.reduce(
+            (sum, entry) => sum + Number(entry.count || 0),
+            0
+          );
+
+          const claimMessage =
+            `## **¡Felicidades _<@${interaction.user.id}>_!**\n\n` +
+            ` ¡Reclamastes a **${tuberName}${emojiPart} (${tuberRarity})**!, este es tu AmongTuber número ${totalCaught}.\n` +
+            `-# ¡Sigue coleccionando más! ඩා`;
+
+          await finishSpawn(
+            client,
+            interaction.guildId,
+            'CLAIMED',
+            `<@${interaction.user.id}>`,
+            claimMessage
+          );
 
           return safeReply(interaction, {
-            content: `¡Felicidades! Reclamaste a **${tuberName}**.`,
-            flags: MessageFlags.Ephemeral
+            content: claimMessage
           });
         }
 
