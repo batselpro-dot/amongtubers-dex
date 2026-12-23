@@ -55,18 +55,26 @@ function normalizeTuberEntry(raw, idx = 0) {
   const id = raw?.id || raw?.tubersId || normalizeName(name) || `tuber_${idx + 1}`;
   const aliases = Array.isArray(raw?.aliases)
     ? raw.aliases
-    : Array.isArray(raw?.apodos)
-      ? raw.apodos
-      : [];
+    : Array.isArray(raw?.alias)
+      ? raw.alias
+      : Array.isArray(raw?.apodos)
+        ? raw.apodos
+        : [];
   const sprite = raw?.sprite || raw?.image || raw?.img || '';
   const rarity = raw?.rarity || raw?.rareza || 'Común';
-  const value = Number(raw?.value ?? raw?.precio ?? 25);
+  const emojiRarity = raw?.emojiRarity || raw?.emojiRareza || '';
+  const rawValue = raw?.value ?? raw?.frijolesBase ?? raw?.precio ?? 25;
+  const value = Number(rawValue);
+  const rawWeight = raw?.spawnWeight ?? raw?.pesoSpawn ?? raw?.probabilidad ?? 1;
+  const spawnWeight = Number(rawWeight);
 
   return {
     id: String(id),
     name: String(name),
     aliases: aliases.map((a) => String(a)),
     rarity: String(rarity),
+    emojiRarity: String(emojiRarity),
+    spawnWeight: Number.isFinite(spawnWeight) && spawnWeight > 0 ? spawnWeight : 1,
     value: Number.isFinite(value) && value > 0 ? value : 25,
     sprite: String(sprite)
   };
@@ -91,12 +99,14 @@ function loadTubersData() {
   if (!fs.existsSync(dataPath)) {
     return [
       normalizeTuberEntry({
-        id: 'fillpila',
-        name: 'Fillpila',
-        aliases: ['fillpila', 'fillpilita', '3f'],
-        rarity: 'Común',
-        value: 25,
-        sprite: 'fillpila.png'
+        id: '3f',
+        nombre: 'Fillpilita',
+        alias: ['Fillpila'],
+        rareza: 'Legendario',
+        emojiRareza: '💛',
+        pesoSpawn: 5,
+        frijolesBase: 120,
+        sprite: 'Fillpila.jpg'
       })
     ];
   }
@@ -105,8 +115,23 @@ function loadTubersData() {
   return list.map((item, i) => normalizeTuberEntry(item, i));
 }
 
-const TUBERS = loadTubersData();
+let TUBERS = loadTubersData();
 const activeSpawns = new Map();
+
+function pickWeightedTuber(list) {
+  if (!list.length) return null;
+  const totalWeight = list.reduce(
+    (acc, item) => acc + (Number.isFinite(item.spawnWeight) && item.spawnWeight > 0 ? item.spawnWeight : 1),
+    0
+  );
+  let roll = Math.random() * totalWeight;
+  for (const item of list) {
+    const w = Number.isFinite(item.spawnWeight) && item.spawnWeight > 0 ? item.spawnWeight : 1;
+    roll -= w;
+    if (roll <= 0) return item;
+  }
+  return list[list.length - 1];
+}
 
 function getRandomSpawnDelayMs() {
   const minMs = 7 * 60 * 1000;
@@ -130,6 +155,7 @@ function isValidTuberGuess(guess, tuber) {
 }
 
 function findTuberByQuery(query) {
+  TUBERS = loadTubersData();
   const norm = normalizeName(query);
   if (!norm) return null;
 
@@ -256,6 +282,8 @@ async function trySpawnInGuild(client, guildId, trigger = 'timer', forcedTuber =
   if (!config.spawnChannelId) return false;
   if (trigger !== 'admin' && config.hasActiveSpawn) return false;
   if (trigger === 'timer' && Date.now() < config.nextSpawnAt) return false;
+
+  TUBERS = loadTubersData();
   if (!TUBERS.length) return false;
 
   if (trigger === 'admin' && existing?.active) {
@@ -264,7 +292,7 @@ async function trySpawnInGuild(client, guildId, trigger = 'timer', forcedTuber =
     activeSpawns.delete(guildId);
   }
 
-  const rawTuber = forcedTuber || TUBERS[Math.floor(Math.random() * TUBERS.length)];
+  const rawTuber = forcedTuber || pickWeightedTuber(TUBERS);
   const tuber = normalizeTuberEntry(rawTuber);
 
   const channel = await client.channels.fetch(config.spawnChannelId).catch(() => null);
@@ -533,7 +561,8 @@ async function main() {
           }
 
           const item = userDoc.tubers[itemIndex];
-          const payout = Math.max(10, Number(item.value || 25));
+          const catalogEntry = findTuberByQuery(item.name) || findTuberByQuery(item.tubersId);
+          const payout = Math.max(10, Number(catalogEntry?.value ?? item.value ?? 25));
 
           item.count -= 1;
           if (item.count <= 0) {
@@ -555,9 +584,11 @@ async function main() {
             });
           }
 
-          const lines = userDoc.tubers.map(
-            (entry) => `• **${entry.name}** (${entry.rarity}) ×${entry.count}`
-          );
+          const lines = userDoc.tubers.map((entry) => {
+            const catalogEntry = findTuberByQuery(entry.name) || findTuberByQuery(entry.tubersId);
+            const emoji = catalogEntry?.emojiRarity ? `${catalogEntry.emojiRarity} ` : '';
+            return `• ${emoji}**${entry.name}** (${entry.rarity}) ×${entry.count}`;
+          });
           return safeReply(interaction, {
             content: `**Colección de ${interaction.user.username}:**\n${lines.join('\n')}`
           });
