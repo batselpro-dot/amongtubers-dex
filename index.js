@@ -36,22 +36,58 @@ const SPAWN_TIMEOUT_MS = 2 * 60 * 1000;
 const MAX_FAILED_ATTEMPTS = 6;
 const COMMENT_SPAWN_CHANCE = 0.0125;
 
+function normalizeName(str) {
+  return String(str || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function normalizeTuberEntry(raw, idx = 0) {
+  const name =
+    raw?.name ||
+    raw?.nombre ||
+    raw?.title ||
+    raw?.label ||
+    `AmongTuber_${idx + 1}`;
+  const id = raw?.id || raw?.tubersId || normalizeName(name) || `tuber_${idx + 1}`;
+  const aliases = Array.isArray(raw?.aliases)
+    ? raw.aliases
+    : Array.isArray(raw?.apodos)
+      ? raw.apodos
+      : [];
+  const sprite = raw?.sprite || raw?.image || raw?.img || '';
+  const rarity = raw?.rarity || raw?.rareza || 'Común';
+  const value = Number(raw?.value ?? raw?.precio ?? 25);
+
+  return {
+    id: String(id),
+    name: String(name),
+    aliases: aliases.map((a) => String(a)),
+    rarity: String(rarity),
+    value: Number.isFinite(value) && value > 0 ? value : 25,
+    sprite: String(sprite)
+  };
+}
+
 function loadTubersData() {
   const dataPath = path.join(__dirname, 'data.json');
   if (!fs.existsSync(dataPath)) {
     return [
-      {
+      normalizeTuberEntry({
         id: 'frijolito',
         name: 'Frijolito',
         aliases: ['frijolito', 'frijol'],
         rarity: 'Común',
         value: 25,
         sprite: 'frijolito.png'
-      }
+      })
     ];
   }
   const raw = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
-  return Array.isArray(raw) ? raw : raw.tubers || [];
+  const list = Array.isArray(raw) ? raw : raw.tubers || [];
+  return list.map((item, i) => normalizeTuberEntry(item, i));
 }
 
 const TUBERS = loadTubersData();
@@ -63,22 +99,14 @@ function getRandomSpawnDelayMs() {
   return Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
 }
 
-function normalizeName(str) {
-  return String(str || '')
-    .trim()
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-}
-
 function isValidTuberGuess(guess, tuber) {
   const normalizedGuess = normalizeName(guess);
   if (!normalizedGuess) return false;
 
   const candidates = new Set();
-  if (tuber.name) candidates.add(normalizeName(tuber.name));
-  if (tuber.id) candidates.add(normalizeName(tuber.id));
-  if (Array.isArray(tuber.aliases)) {
+  if (tuber?.name) candidates.add(normalizeName(tuber.name));
+  if (tuber?.id) candidates.add(normalizeName(tuber.id));
+  if (Array.isArray(tuber?.aliases)) {
     for (const alias of tuber.aliases) {
       if (alias) candidates.add(normalizeName(alias));
     }
@@ -117,7 +145,7 @@ function buildSpawnEmbed(tuber, status, extraText = '') {
     .setTimestamp();
 
   const files = [];
-  if (tuber.sprite) {
+  if (tuber?.sprite) {
     const spritePath = path.join(__dirname, tuber.sprite);
     if (fs.existsSync(spritePath)) {
       const fileName = path.basename(spritePath);
@@ -180,16 +208,20 @@ async function finishSpawn(client, guildId, outcome, claimerTag = null) {
   );
 
   try {
-    await state.message.edit({
-      embeds: [embed],
-      components: [buildClaimRow(state.spawnId, true)]
-    });
+    if (state.message && typeof state.message.edit === 'function') {
+      await state.message.edit({
+        embeds: [embed],
+        components: [buildClaimRow(state.spawnId, true)]
+      });
+    }
   } catch (err) {
     console.error('[SPAWN EDIT ERROR]', err);
   }
 
   activeSpawns.delete(guildId);
-  await scheduleNextSpawn(client, guildId);
+  await scheduleNextSpawn(client, guildId).catch((err) => {
+    console.error('[SCHEDULE SPAWN ERROR]', err);
+  });
 }
 
 async function trySpawnInGuild(client, guildId, trigger = 'timer', forcedTuber = null) {
@@ -208,7 +240,9 @@ async function trySpawnInGuild(client, guildId, trigger = 'timer', forcedTuber =
     activeSpawns.delete(guildId);
   }
 
-  const tuber = forcedTuber || TUBERS[Math.floor(Math.random() * TUBERS.length)];
+  const rawTuber = forcedTuber || TUBERS[Math.floor(Math.random() * TUBERS.length)];
+  const tuber = normalizeTuberEntry(rawTuber);
+
   const channel = await client.channels.fetch(config.spawnChannelId).catch(() => null);
   if (!channel || !channel.isTextBased()) return false;
 
@@ -545,7 +579,10 @@ async function main() {
         const guess = interaction.fields.getTextInputValue('tuber_name_input');
 
         if (isValidTuberGuess(guess, state.tuber)) {
-          const expectedKey = normalizeName(state.tuber.name || state.tuber.id);
+          const tuberName = String(state.tuber.name || 'AmongTuber');
+          const tuberId = String(state.tuber.id || normalizeName(tuberName) || 'amongtuber');
+          const expectedKey = normalizeName(tuberName);
+
           const userDoc = await getOrCreateUser(interaction.user.id);
           const existingEntry = userDoc.tubers.find(
             (e) => normalizeName(e.name) === expectedKey
@@ -555,8 +592,8 @@ async function main() {
             existingEntry.count += 1;
           } else {
             userDoc.tubers.push({
-              tubersId: state.tuber.id || expectedKey,
-              name: state.tuber.name,
+              tubersId: tuberId,
+              name: tuberName,
               rarity: state.tuber.rarity || 'Común',
               value: state.tuber.value || 25,
               count: 1
@@ -567,7 +604,7 @@ async function main() {
           await finishSpawn(client, interaction.guildId, 'CLAIMED', interaction.user.tag);
 
           return safeReply(interaction, {
-            content: `¡Felicidades! Reclamaste a **${state.tuber.name}**.`,
+            content: `¡Felicidades! Reclamaste a **${tuberName}**.`,
             flags: MessageFlags.Ephemeral
           });
         }
