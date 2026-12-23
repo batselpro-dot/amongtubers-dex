@@ -30,7 +30,8 @@ const COLORS = {
   GRAY: 0x95a5a6,
   GREEN: 0x57f287,
   RED: 0xed4245,
-  GOLD: 0xf1c40f
+  GOLD: 0xf1c40f,
+  BLUE: 0x3498db
 };
 
 const BATSMANO_EMOJI = '<:Batsmano:1585144826402185226>';
@@ -150,9 +151,10 @@ function formatDexLine(tuber) {
 function formatInventoryLine(entry, catalogEntry) {
   const merged = catalogEntry || normalizeTuberEntry({ id: entry.tubersId, name: entry.name });
   const parts = getUniqueNamesParts(merged);
-  const emojiPart = merged.emoji ? ` (${merged.emoji})` : '';
+  const emojiPart = merged.emoji ? ` ${merged.emoji}` : '';
+  const rarity = entry.rarity || merged.rarity || 'Común';
   const id = merged.id || entry.tubersId || 'xx';
-  return `(${entry.count}) ${parts.join('/')}${emojiPart} - ID: ${id}`;
+  return `(${entry.count}) ${parts.join('/')}${emojiPart} (${rarity}) - ID: ${id}`;
 }
 
 let TUBERS = loadTubersData();
@@ -590,7 +592,7 @@ async function main() {
             TUBERS = loadTubersData();
             const allLines = TUBERS.map((t) => formatDexLine(t));
             return safeReply(interaction, {
-              content: `**Lista de AmongTubers (${TUBERS.length}):**\n${allLines.join('\n')}`
+              content: `**Lista de AmongTubers (${TUBERS.length}):**\n${allLines.join('\n')}`.slice(0, 2000)
             });
           }
 
@@ -662,15 +664,18 @@ async function main() {
 
         if (interaction.commandName === 'dex') {
           TUBERS = loadTubersData();
-          if (!TUBERS.length) {
-            return safeReply(interaction, {
-              content: 'No hay AmongTubers cargados en `data.json`.'
-            });
-          }
+          const description = TUBERS.length
+            ? TUBERS.map((tuber) => formatDexLine(tuber)).join('\n').slice(0, 4096)
+            : 'No hay AmongTubers cargados en `data.json`.';
 
-          const lines = TUBERS.map((tuber) => formatDexLine(tuber));
+          const embed = new EmbedBuilder()
+            .setTitle('AmongTubers disponibles:')
+            .setDescription(description)
+            .setColor(COLORS.BLUE)
+            .setTimestamp();
+
           return safeReply(interaction, {
-            content: lines.join('\n')
+            embeds: [embed]
           });
         }
 
@@ -689,9 +694,11 @@ async function main() {
             return formatInventoryLine(entry, catalogEntry);
           });
 
-          return safeReply(interaction, {
-            content: `**Inventario de ${interaction.user.username}:**\n${lines.join('\n')}`
-          });
+          const header = `**Inventario de ${interaction.user.username}:**\n`;
+          const body = lines.join('\n');
+          const content = `${header}${body}`.slice(0, 2000);
+
+          return safeReply(interaction, { content });
         }
 
         if (interaction.commandName === 'creditos') {
