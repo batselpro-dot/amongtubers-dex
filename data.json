@@ -466,5 +466,23 @@
     "value": 100,
     "frijolesBase": 100,
     "sprite": "Mr_Hack.png"
+  },
+  {
+    "id": "7f",
+    "name": "FlowSus",
+    "nombre": "FlowSus",
+    "aliases": ["Flow", "Flow sus", "Flowsus"],
+    "alias": ["Flow", "Flow sus", "Flowsus"],
+    "rarity": "Mitico",
+    "rareza": "Mitico",
+    "emojiRarity": "🌈",
+    "emojiRareza": "🌈",
+    "emoji": "<:Flow:1585476154511331358>",
+    "probabilidad": 2,
+    "spawnWeight": 2,
+    "pesoSpawn": 2,
+    "value": 215,
+    "frijolesBase": 215,
+    "sprite": "Flowsus.png"
   }
 ]
