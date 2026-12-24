@@ -31,7 +31,8 @@ const COLORS = {
   GREEN: 0x57f287,
   RED: 0xed4245,
   GOLD: 0xf1c40f,
-  BLUE: 0x3498db
+  BLUE: 0x3498db,
+  WHITE: 0xffffff
 };
 
 const BATSMANO_EMOJI = '<:Batsmano:1585144826402185226>';
@@ -470,7 +471,11 @@ const commands = [
         .setDescription('Nombre del AmongTuber que quieres sugerir')
         .setRequired(true)
         .setMaxLength(120)
-    )
+    ),
+
+  new SlashCommandBuilder()
+    .setName('ayuda')
+    .setDescription('Muestra la lista completa de comandos del bot.')
 ].map((c) => c.toJSON());
 
 function startHttpServer() {
@@ -790,6 +795,30 @@ async function main() {
 
           return safeReply(interaction, {
             content: `Tu sugerencia de **${suggestedTuber}** fue enviada por DM a **Batsmano**.`
+          });
+        }
+
+        if (interaction.commandName === 'ayuda') {
+          const embed = new EmbedBuilder()
+            .setTitle('Comandos de Among-Tubers Dex')
+            .setDescription(
+              [
+                '• `/autorizar-canal` — Autoriza el único canal de texto para spawns (requiere **Gestionar servidor**).',
+                '• `/spawnear` — Fuerza un spawn con `SPAWN_PASSWORD`; `nombre` tiene autocompletado y acepta `lista`.',
+                '• `/frijoles` — Consulta tu saldo actual de Frijoles.',
+                '• `/vender` — Vende una unidad de un AmongTuber de tu colección por Frijoles.',
+                '• `/dex` — Muestra todos los AmongTubers disponibles, IDs y emojis.',
+                '• `/inventario` — Muestra tu colección con conteo, alias, emoji, rareza e ID.',
+                '• `/creditos` — Muestra los créditos de Batsmano.',
+                '• `/sugerencias` — Envía un DM a `@batsmano` sugiriendo un AmongTuber nuevo.',
+                '• `/ayuda` — Muestra esta lista de comandos.'
+              ].join('\n')
+            )
+            .setColor(COLORS.WHITE)
+            .setTimestamp();
+
+          return safeReply(interaction, {
+            embeds: [embed]
           });
         }
       }
