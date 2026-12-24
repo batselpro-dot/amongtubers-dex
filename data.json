@@ -520,5 +520,23 @@
     "value": 65,
     "frijolesBase": 65,
     "sprite": "Procmt.jpg"
+  },
+  {
+    "id": "0b",
+    "name": "MrBanana",
+    "nombre": "MrBanana",
+    "aliases": ["Banana"],
+    "alias": ["Banana"],
+    "rarity": "Comun",
+    "rareza": "Comun",
+    "emojiRarity": "🩶",
+    "emojiRareza": "🩶",
+    "emoji": "<:MrBanana:1585510883465896078>",
+    "probabilidad": 72,
+    "spawnWeight": 72,
+    "pesoSpawn": 72,
+    "value": 25,
+    "frijolesBase": 25,
+    "sprite": "MrBanana.png"
   }
 ]
