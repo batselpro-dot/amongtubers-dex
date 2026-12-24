@@ -448,5 +448,23 @@
     "value": 60,
     "frijolesBase": 60,
     "sprite": "Panchito.jpg"
+  },
+  {
+    "id": "6x",
+    "name": "Mr H4ck",
+    "nombre": "Mr H4ck",
+    "aliases": ["Mr Hack", "Hack", "H4ck"],
+    "alias": ["Mr Hack", "Hack", "H4ck"],
+    "rarity": "Epico",
+    "rareza": "Epico",
+    "emojiRarity": "💜",
+    "emojiRareza": "💜",
+    "emoji": "<:Hack:1585462769212465243>",
+    "probabilidad": 9,
+    "spawnWeight": 9,
+    "pesoSpawn": 9,
+    "value": 100,
+    "frijolesBase": 100,
+    "sprite": "Mr_Hack.png"
   }
 ]
