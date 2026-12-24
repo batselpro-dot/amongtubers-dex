@@ -1,8 +1,10 @@
 [
   {
-    "id": "3f",
+    "id": "E-3f",
     "name": "Fillpilita",
     "nombre": "Fillpilita",
+    "language": "E",
+    "idioma": "E",
     "aliases": ["Fillpila"],
     "alias": ["Fillpila"],
     "rarity": "Legendario",
@@ -18,9 +20,11 @@
     "sprite": "Fillpila.jpg"
   },
   {
-    "id": "1s",
+    "id": "E-1s",
     "name": "Sr Heimer",
     "nombre": "Sr Heimer",
+    "language": "E",
+    "idioma": "E",
     "aliases": ["Se Heimer"],
     "alias": ["Se Heimer"],
     "rarity": "Amatista",
@@ -36,9 +40,11 @@
     "sprite": "Sr_Heimer.jpg"
   },
   {
-    "id": "2v",
+    "id": "E-2v",
     "name": "El Vegetal",
     "nombre": "El Vegetal",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "PocoComun",
@@ -54,9 +60,11 @@
     "sprite": "El_vegetal.jpg"
   },
   {
-    "id": "4h",
+    "id": "E-4h",
     "name": "Hunter",
     "nombre": "Hunter",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "Raro",
@@ -72,9 +80,11 @@
     "sprite": "HUNTER.jpg"
   },
   {
-    "id": "5k",
+    "id": "E-5k",
     "name": "Kevin Void",
     "nombre": "Kevin Void",
+    "language": "E",
+    "idioma": "E",
     "aliases": ["Rynoxmx"],
     "alias": ["Rynoxmx"],
     "rarity": "Raro",
@@ -90,9 +100,11 @@
     "sprite": "Rynoxmx.jpg"
   },
   {
-    "id": "6a",
+    "id": "E-6a",
     "name": "Adrian Sus",
     "nombre": "Adrian Sus",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "Raro",
@@ -108,9 +120,11 @@
     "sprite": "Adrian_Sus.jpg"
   },
   {
-    "id": "7m",
+    "id": "E-7m",
     "name": "Marp Sus",
     "nombre": "Marp Sus",
+    "language": "E",
+    "idioma": "E",
     "aliases": ["Marp Us"],
     "alias": ["Marp Us"],
     "rarity": "PocoComun",
@@ -126,9 +140,11 @@
     "sprite": "Marp_Us.jpg"
   },
   {
-    "id": "8t",
+    "id": "E-8t",
     "name": "Tiagosan",
     "nombre": "Tiagosan",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "Raro",
@@ -144,9 +160,11 @@
     "sprite": "Tiagosan.jpg"
   },
   {
-    "id": "9h",
+    "id": "E-9h",
     "name": "Historias 58",
     "nombre": "Historias 58",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "Epico",
@@ -162,9 +180,11 @@
     "sprite": "Historias_58.jpg"
   },
   {
-    "id": "0n",
+    "id": "E-0n",
     "name": "Nebulado",
     "nombre": "Nebulado",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "Epico",
@@ -180,9 +200,11 @@
     "sprite": "Nebulado.jpg"
   },
   {
-    "id": "1j",
+    "id": "E-1j",
     "name": "Jakko",
     "nombre": "Jakko",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "Comun",
@@ -198,9 +220,11 @@
     "sprite": "Jakko.jpg"
   },
   {
-    "id": "2z",
+    "id": "E-2z",
     "name": "El tripulante zanahoria",
     "nombre": "El tripulante zanahoria",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "Comun",
@@ -216,9 +240,11 @@
     "sprite": "El_tripulante_zanahoria.jpg"
   },
   {
-    "id": "3c",
+    "id": "E-3c",
     "name": "TheSirCarl",
     "nombre": "TheSirCarl",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "Raro",
@@ -234,9 +260,11 @@
     "sprite": "TheSirCarl.jpg"
   },
   {
-    "id": "4d",
+    "id": "E-4d",
     "name": "DaniRax",
     "nombre": "DaniRax",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "Legendario",
@@ -252,9 +280,11 @@
     "sprite": "DaniRax.jpg"
   },
   {
-    "id": "5y",
+    "id": "E-5y",
     "name": "Haven",
     "nombre": "Haven",
+    "language": "E",
+    "idioma": "E",
     "aliases": ["YoSoyHaven"],
     "alias": ["YoSoyHaven"],
     "rarity": "PocoComun",
@@ -270,9 +300,11 @@
     "sprite": "YoSoyHaven.jpg"
   },
   {
-    "id": "6l",
+    "id": "E-6l",
     "name": "Llalo",
     "nombre": "Llalo",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "Raro",
@@ -288,9 +320,11 @@
     "sprite": "Llalo.jpg"
   },
   {
-    "id": "7e",
+    "id": "E-7e",
     "name": "ElCookiesXD",
     "nombre": "ElCookiesXD",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "Comun",
@@ -306,9 +340,11 @@
     "sprite": "ElCookiesXD.jpg"
   },
   {
-    "id": "8b",
+    "id": "E-8b",
     "name": "Blue Aliss",
     "nombre": "Blue Aliss",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "Raro",
@@ -324,9 +360,11 @@
     "sprite": "Blue_Aliss.jpg"
   },
   {
-    "id": "9g",
+    "id": "E-9g",
     "name": "Gooleo",
     "nombre": "Gooleo",
+    "language": "E",
+    "idioma": "E",
     "aliases": ["Google", "Gooleo aventura"],
     "alias": ["Google", "Gooleo aventura"],
     "rarity": "Comun",
@@ -342,9 +380,11 @@
     "sprite": "Gooleo_aventura.jpg"
   },
   {
-    "id": "0x",
+    "id": "E-0x",
     "name": "Dextah",
     "nombre": "Dextah",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "Mitico",
@@ -360,9 +400,11 @@
     "sprite": "Dextah.jpg"
   },
   {
-    "id": "1r",
+    "id": "E-1r",
     "name": "Frijolito",
     "nombre": "Frijolito",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "Raro",
@@ -378,9 +420,11 @@
     "sprite": "Frijolito.jpg"
   },
   {
-    "id": "2q",
+    "id": "E-2q",
     "name": "Zeydax",
     "nombre": "Zeydax",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "Epico",
@@ -396,9 +440,11 @@
     "sprite": "Zeydax.jpg"
   },
   {
-    "id": "3m",
+    "id": "E-3m",
     "name": "Bax",
     "nombre": "Bax",
+    "language": "E",
+    "idioma": "E",
     "aliases": ["MrBax", "Mr bax"],
     "alias": ["MrBax", "Mr bax"],
     "rarity": "Epico",
@@ -414,9 +460,11 @@
     "sprite": "Mr_bax.png"
   },
   {
-    "id": "4w",
+    "id": "E-4w",
     "name": "Sabertooth",
     "nombre": "Sabertooth",
+    "language": "E",
+    "idioma": "E",
     "aliases": [],
     "alias": [],
     "rarity": "Mitico",
@@ -432,9 +480,11 @@
     "sprite": "Sabertooth.jpg"
   },
   {
-    "id": "5p",
+    "id": "E-5p",
     "name": "Panchito",
     "nombre": "Panchito",
+    "language": "E",
+    "idioma": "E",
     "aliases": ["Mr Panchito"],
     "alias": ["Mr Panchito"],
     "rarity": "Raro",
@@ -450,9 +500,11 @@
     "sprite": "Panchito.jpg"
   },
   {
-    "id": "6x",
+    "id": "E-6x",
     "name": "Mr H4ck",
     "nombre": "Mr H4ck",
+    "language": "E",
+    "idioma": "E",
     "aliases": ["Mr Hack", "Hack", "H4ck"],
     "alias": ["Mr Hack", "Hack", "H4ck"],
     "rarity": "Epico",
@@ -468,9 +520,11 @@
     "sprite": "Mr_Hack.png"
   },
   {
-    "id": "7f",
+    "id": "E-7f",
     "name": "FlowSus",
     "nombre": "FlowSus",
+    "language": "E",
+    "idioma": "E",
     "aliases": ["Flow", "Flow sus", "Flowsus"],
     "alias": ["Flow", "Flow sus", "Flowsus"],
     "rarity": "Mitico",
@@ -486,9 +540,11 @@
     "sprite": "Flowsus.png"
   },
   {
-    "id": "8s",
+    "id": "E-8s",
     "name": "Samuloo",
     "nombre": "Samuloo",
+    "language": "E",
+    "idioma": "E",
     "aliases": ["Samulo", "Samu"],
     "alias": ["Samulo", "Samu"],
     "rarity": "PocoComun",
@@ -504,9 +560,11 @@
     "sprite": "Samuloo.jpg"
   },
   {
-    "id": "9c",
+    "id": "E-9c",
     "name": "ProcmtUS",
     "nombre": "ProcmtUS",
+    "language": "E",
+    "idioma": "E",
     "aliases": ["Procmt"],
     "alias": ["Procmt"],
     "rarity": "Raro",
@@ -522,9 +580,11 @@
     "sprite": "Procmt.jpg"
   },
   {
-    "id": "0b",
+    "id": "E-0b",
     "name": "MrBanana",
     "nombre": "MrBanana",
+    "language": "E",
+    "idioma": "E",
     "aliases": ["Banana"],
     "alias": ["Banana"],
     "rarity": "Comun",
@@ -538,5 +598,65 @@
     "value": 25,
     "frijolesBase": 25,
     "sprite": "MrBanana.png"
+  },
+  {
+    "id": "E-2k",
+    "name": "Juan1007",
+    "nombre": "Juan1007",
+    "language": "E",
+    "idioma": "E",
+    "aliases": ["Juan"],
+    "alias": ["Juan"],
+    "rarity": "Comun",
+    "rareza": "Comun",
+    "emojiRarity": "🩶",
+    "emojiRareza": "🩶",
+    "emoji": "<:Juan:1585744397843046683>",
+    "probabilidad": 72,
+    "spawnWeight": 72,
+    "pesoSpawn": 72,
+    "value": 25,
+    "frijolesBase": 25,
+    "sprite": "Juan1007.jpg"
+  },
+  {
+    "id": "E-8u",
+    "name": "ElSamu",
+    "nombre": "ElSamu",
+    "language": "E",
+    "idioma": "E",
+    "aliases": ["Samu"],
+    "alias": ["Samu"],
+    "rarity": "Raro",
+    "rareza": "Raro",
+    "emojiRarity": "💙",
+    "emojiRareza": "💙",
+    "emoji": "<:Samu:1585744400560951406>",
+    "probabilidad": 22,
+    "spawnWeight": 22,
+    "pesoSpawn": 22,
+    "value": 65,
+    "frijolesBase": 65,
+    "sprite": "Samu.jpg"
+  },
+  {
+    "id": "P-4m",
+    "name": "Erik Carr",
+    "nombre": "Erik Carr",
+    "language": "P",
+    "idioma": "P",
+    "aliases": ["Erik"],
+    "alias": ["Erik"],
+    "rarity": "Amatista",
+    "rareza": "Amatista",
+    "emojiRarity": "🩷",
+    "emojiRareza": "🩷",
+    "emoji": "<:Erik:1585744399218778194>",
+    "probabilidad": 0.5,
+    "spawnWeight": 1,
+    "pesoSpawn": 1,
+    "value": 350,
+    "frijolesBase": 350,
+    "sprite": "ErikCarr.jpeg"
   }
 ]
