@@ -48,6 +48,7 @@ const DEX_LANGUAGES = [
 ];
 
 const dexSessions = new Map();
+const contactReports = new Map();
 
 function normalizeName(str) {
   return String(str || '')
@@ -247,6 +248,64 @@ function buildDexCatalogPayload(sessionId, tubersList, langIndex, page) {
     components: [row],
     safePage
   };
+}
+
+function buildContactOwnerEmbed(report) {
+  const meta = {
+    tuber: {
+      title: '🟦 Nuevo AmongTuber sugerido',
+      color: COLORS.BLUE,
+      label: 'Nuevo AmongTuber'
+    },
+    bug: {
+      title: '🟥 Reporte de Bug',
+      color: COLORS.RED,
+      label: 'Bug'
+    },
+    sugerencia: {
+      title: '🟩 Nueva Sugerencia',
+      color: COLORS.GREEN,
+      label: 'Sugerencias'
+    },
+    otros: {
+      title: '🔳 Mensaje (Otros)',
+      color: COLORS.GRAY,
+      label: 'Otros'
+    }
+  }[report.type] || {
+    title: '📩 Contacto',
+    color: COLORS.GRAY,
+    label: 'Otros'
+  };
+
+  return new EmbedBuilder()
+    .setTitle(meta.title)
+    .setDescription(
+      `Hola **Batsmano**, **${report.senderUsername}** (\`${report.senderId}\`) envió un comunicado de tipo **${meta.label}**.`
+    )
+    .addFields(report.fields)
+    .setColor(meta.color)
+    .setTimestamp();
+}
+
+function buildContactModerationRow(reportId, disabled = false) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`mod_accept:${reportId}`)
+      .setLabel('Aceptar')
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(disabled),
+    new ButtonBuilder()
+      .setCustomId(`mod_reject:${reportId}`)
+      .setLabel('Rechazar')
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(disabled),
+    new ButtonBuilder()
+      .setCustomId(`mod_close:${reportId}`)
+      .setLabel('Cerrar')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(disabled)
+  );
 }
 
 let TUBERS = loadTubersData();
@@ -955,11 +1014,11 @@ async function main() {
           if (type === 'tuber') {
             const modal = new ModalBuilder()
               .setCustomId('contact_modal:tuber')
-              .setTitle('Sugerir Nuevo AmongTuber');
+              .setTitle('Nuevo AmongTuber');
 
             const q1 = new TextInputBuilder()
               .setCustomId('tuber_name')
-              .setLabel('¿Cual AmongTuber quieres que agreguen?')
+              .setLabel('¿Cuál AmongTuber quieres que agreguen?')
               .setStyle(TextInputStyle.Short)
               .setRequired(true);
 
@@ -990,7 +1049,7 @@ async function main() {
 
             const q1 = new TextInputBuilder()
               .setCustomId('bug_detail')
-              .setLabel('¿Cuál es el bug de el Bot? (Explicar a detalle)')
+              .setLabel('¿Cuál es el bug? (Explica a detalle)')
               .setStyle(TextInputStyle.Paragraph)
               .setRequired(true);
 
@@ -1005,7 +1064,7 @@ async function main() {
 
             const q1 = new TextInputBuilder()
               .setCustomId('suggestion_detail')
-              .setLabel('¿Cuál es la sugerencia que quieres que agreguen al bot?')
+              .setLabel('¿Cuál es tu sugerencia? (Explica a detalle)')
               .setStyle(TextInputStyle.Paragraph)
               .setRequired(true);
 
@@ -1020,13 +1079,53 @@ async function main() {
 
             const q1 = new TextInputBuilder()
               .setCustomId('other_detail')
-              .setLabel('¿Qué otra cosa quieres comunicar con Batsmano?')
+              .setLabel('¿Qué quieres comunicar con Batsmano?')
               .setStyle(TextInputStyle.Paragraph)
               .setRequired(true);
 
             modal.addComponents(new ActionRowBuilder().addComponents(q1));
             return interaction.showModal(modal);
           }
+        }
+
+        if (
+          interaction.customId.startsWith('mod_accept:') ||
+          interaction.customId.startsWith('mod_reject:') ||
+          interaction.customId.startsWith('mod_close:')
+        ) {
+          const [action, reportId] = interaction.customId.split(':');
+          const report = contactReports.get(reportId);
+
+          if (!report) {
+            return safeReply(interaction, {
+              content: 'Este comunicado ya no está en memoria (posible reinicio del bot).',
+              flags: MessageFlags.Ephemeral
+            });
+          }
+
+          if (action === 'mod_close') {
+            contactReports.delete(reportId);
+            await interaction.message.delete().catch(() => {});
+            return;
+          }
+
+          const decision = action === 'mod_accept' ? 'accept' : 'reject';
+          const modal = new ModalBuilder()
+            .setCustomId(`mod_reason_modal:${decision}:${reportId}`)
+            .setTitle(decision === 'accept' ? 'Aceptar comunicado' : 'Rechazar comunicado');
+
+          const reasonInput = new TextInputBuilder()
+            .setCustomId('reason_input')
+            .setLabel(
+              decision === 'accept'
+                ? '¿Por qué razón aceptas el mensaje?'
+                : '¿Por qué razón rechazas el mensaje?'
+            )
+            .setStyle(TextInputStyle.Paragraph)
+            .setRequired(true);
+
+          modal.addComponents(new ActionRowBuilder().addComponents(reasonInput));
+          return interaction.showModal(modal);
         }
 
         if (interaction.customId.startsWith('claim_btn:')) {
@@ -1069,36 +1168,49 @@ async function main() {
             });
           }
 
-          let dmMessage = '';
+          const fields = [];
           if (type === 'tuber') {
-            const tuberName = interaction.fields.getTextInputValue('tuber_name').trim();
-            const tuberLang = interaction.fields.getTextInputValue('tuber_lang').trim();
-            const tuberLink = interaction.fields.getTextInputValue('tuber_link').trim();
-            dmMessage =
-              `### Hola **Batsmano**\n` +
-              `El usuario **${interaction.user.username}** te ha sugerido agregar **${tuberName}** a Among-Tubers Dex\n` +
-              `• Idioma: ${tuberLang}\n` +
-              `• Link: ${tuberLink}`;
+            fields.push(
+              { name: 'AmongTuber', value: interaction.fields.getTextInputValue('tuber_name').trim().slice(0, 1024) },
+              { name: 'Idioma', value: interaction.fields.getTextInputValue('tuber_lang').trim().slice(0, 1024) },
+              { name: 'Link de YouTube', value: interaction.fields.getTextInputValue('tuber_link').trim().slice(0, 1024) }
+            );
           } else if (type === 'bug') {
-            const bugDetail = interaction.fields.getTextInputValue('bug_detail').trim();
-            dmMessage =
-              `### Hola **Batsmano**\n` +
-              `El usuario **${interaction.user.username}** reportó un **Bug**:\n${bugDetail}`;
+            fields.push({
+              name: 'Detalle del bug',
+              value: interaction.fields.getTextInputValue('bug_detail').trim().slice(0, 1024)
+            });
           } else if (type === 'sugerencia') {
-            const suggestionDetail = interaction.fields.getTextInputValue('suggestion_detail').trim();
-            dmMessage =
-              `### Hola **Batsmano**\n` +
-              `El usuario **${interaction.user.username}** envió una **Sugerencia**:\n${suggestionDetail}`;
+            fields.push({
+              name: 'Sugerencia',
+              value: interaction.fields.getTextInputValue('suggestion_detail').trim().slice(0, 1024)
+            });
           } else {
-            const otherDetail = interaction.fields.getTextInputValue('other_detail').trim();
-            dmMessage =
-              `### Hola **Batsmano**\n` +
-              `El usuario **${interaction.user.username}** envió un mensaje (**Otros**):\n${otherDetail}`;
+            fields.push({
+              name: 'Mensaje',
+              value: interaction.fields.getTextInputValue('other_detail').trim().slice(0, 1024)
+            });
           }
 
+          const reportId = `${interaction.user.id}_${Date.now()}`;
+          const report = {
+            reportId,
+            type,
+            senderId: interaction.user.id,
+            senderUsername: interaction.user.username,
+            fields
+          };
+          contactReports.set(reportId, report);
+
+          const embed = buildContactOwnerEmbed(report);
+
           try {
-            await ownerUser.send(dmMessage);
+            await ownerUser.send({
+              embeds: [embed],
+              components: [buildContactModerationRow(reportId, false)]
+            });
           } catch (dmErr) {
+            contactReports.delete(reportId);
             console.error('[CONTACT DM ERROR]', dmErr);
             return safeReply(interaction, {
               content:
@@ -1107,7 +1219,62 @@ async function main() {
           }
 
           return safeReply(interaction, {
-            content: 'Tu mensaje fue enviado por DM a **Batsmano**.'
+            content: 'Tu comunicado fue enviado por DM a **Batsmano**.'
+          });
+        }
+
+        if (interaction.customId.startsWith('mod_reason_modal:')) {
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+          const [, decision, reportId] = interaction.customId.split(':');
+          const report = contactReports.get(reportId);
+          if (!report) {
+            return safeReply(interaction, {
+              content: 'Este comunicado ya fue resuelto o expiró.'
+            });
+          }
+
+          const reason = interaction.fields.getTextInputValue('reason_input').trim();
+          const targetUser = await client.users.fetch(report.senderId).catch(() => null);
+
+          const isAccepted = decision === 'accept';
+          const userEmbed = new EmbedBuilder()
+            .setTitle(isAccepted ? '🟩 Comunicado aceptado' : '🟥 Comunicado rechazado')
+            .setDescription(
+              isAccepted
+                ? `Tu mensaje fue revisado y aceptado por **Batsmano** por esta razón: **${reason}**`
+                : `Tu mensaje fue revisado pero fue denegado por **Batsmano** por esta razón: **${reason}**`
+            )
+            .setColor(isAccepted ? COLORS.GREEN : COLORS.RED)
+            .setTimestamp();
+
+          let dmDelivered = false;
+          if (targetUser) {
+            await targetUser.send({ embeds: [userEmbed] }).then(() => {
+              dmDelivered = true;
+            }).catch((err) => {
+              console.error('[USER MOD DM ERROR]', err);
+            });
+          }
+
+          const ownerEmbed = buildContactOwnerEmbed(report).addFields({
+            name: isAccepted ? 'Estado: Aceptado' : 'Estado: Rechazado',
+            value: `Razón: ${reason}`
+          });
+
+          if (interaction.message && typeof interaction.message.edit === 'function') {
+            await interaction.message.edit({
+              embeds: [ownerEmbed],
+              components: [buildContactModerationRow(reportId, true)]
+            }).catch(() => {});
+          }
+
+          contactReports.delete(reportId);
+
+          return safeReply(interaction, {
+            content: dmDelivered
+              ? `Respuesta enviada por DM a **${report.senderUsername}**.`
+              : `No pude enviar el DM a **${report.senderUsername}** (tiene DMs cerrados), pero el comunicado quedó marcado.`
           });
         }
 
