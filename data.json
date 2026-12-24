@@ -484,5 +484,41 @@
     "value": 215,
     "frijolesBase": 215,
     "sprite": "Flowsus.png"
+  },
+  {
+    "id": "8s",
+    "name": "Samuloo",
+    "nombre": "Samuloo",
+    "aliases": ["Samulo", "Samu"],
+    "alias": ["Samulo", "Samu"],
+    "rarity": "PocoComun",
+    "rareza": "PocoComun",
+    "emojiRarity": "💚",
+    "emojiRareza": "💚",
+    "emoji": "<:Samuloo:1585498017170071582>",
+    "probabilidad": 45,
+    "spawnWeight": 45,
+    "pesoSpawn": 45,
+    "value": 45,
+    "frijolesBase": 45,
+    "sprite": "Samuloo.jpg"
+  },
+  {
+    "id": "9c",
+    "name": "ProcmtUS",
+    "nombre": "ProcmtUS",
+    "aliases": ["Procmt"],
+    "alias": ["Procmt"],
+    "rarity": "Raro",
+    "rareza": "Raro",
+    "emojiRarity": "💙",
+    "emojiRareza": "💙",
+    "emoji": "<:ProcmtUS:1585498015324442674>",
+    "probabilidad": 22,
+    "spawnWeight": 22,
+    "pesoSpawn": 22,
+    "value": 65,
+    "frijolesBase": 65,
+    "sprite": "Procmt.jpg"
   }
 ]
