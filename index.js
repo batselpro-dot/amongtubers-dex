@@ -35,6 +35,7 @@ const COLORS = {
 };
 
 const BATSMANO_EMOJI = '<:Batsmano:1585144826402185226>';
+const OWNER_USERNAME = 'batsmano';
 const SPAWN_TIMEOUT_MS = 2 * 60 * 1000;
 const MAX_FAILED_ATTEMPTS = 6;
 const COMMENT_SPAWN_CHANCE = 0.0125;
@@ -219,6 +220,33 @@ function findTuberByQuery(query) {
         (Array.isArray(t.aliases) && t.aliases.some((a) => normalizeName(a).includes(norm)))
     ) || null
   );
+}
+
+async function resolveBatsmanoUser(client, guild) {
+  if (process.env.OWNER_ID) {
+    const byEnv = await client.users.fetch(process.env.OWNER_ID).catch(() => null);
+    if (byEnv) return byEnv;
+  }
+
+  const cachedUser = client.users.cache.find(
+    (u) => normalizeName(u.username) === OWNER_USERNAME
+  );
+  if (cachedUser) return cachedUser;
+
+  if (guild) {
+    const cachedMember = guild.members.cache.find(
+      (m) => normalizeName(m.user?.username) === OWNER_USERNAME
+    );
+    if (cachedMember?.user) return cachedMember.user;
+
+    const searched = await guild.members.search({ query: OWNER_USERNAME, limit: 5 }).catch(() => null);
+    const matched = searched?.find(
+      (m) => normalizeName(m.user?.username) === OWNER_USERNAME
+    );
+    if (matched?.user) return matched.user;
+  }
+
+  return null;
 }
 
 function buildSpawnEmbed(tuber, status, extraText = '') {
@@ -431,7 +459,18 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName('creditos')
-    .setDescription('Muestra los créditos del creador del bot.')
+    .setDescription('Muestra los créditos del creador del bot.'),
+
+  new SlashCommandBuilder()
+    .setName('sugerencias')
+    .setDescription('Sugiere un AmongTuber nuevo para agregar a Among-Tubers Dex.')
+    .addStringOption((opt) =>
+      opt
+        .setName('amongtuber')
+        .setDescription('Nombre del AmongTuber que quieres sugerir')
+        .setRequired(true)
+        .setMaxLength(120)
+    )
 ].map((c) => c.toJSON());
 
 function startHttpServer() {
@@ -719,6 +758,38 @@ async function main() {
 
           return safeReply(interaction, {
             embeds: [embed]
+          });
+        }
+
+        if (interaction.commandName === 'sugerencias') {
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+          const suggestedTuber = interaction.options.getString('amongtuber', true).trim();
+          const ownerUser = await resolveBatsmanoUser(client, interaction.guild);
+
+          if (!ownerUser) {
+            return safeReply(interaction, {
+              content:
+                'No pude localizar a **@batsmano** para enviar el DM. Agrega `OWNER_ID` con tu ID numérico de Discord en Render e inténtalo de nuevo.'
+            });
+          }
+
+          const dmMessage =
+            `### Hola **Batsmano**\n` +
+            `El usuario ${interaction.user.username} te ha sugerido agregar **${suggestedTuber}** a Among-Tubers Dex`;
+
+          try {
+            await ownerUser.send(dmMessage);
+          } catch (dmErr) {
+            console.error('[SUGGESTION DM ERROR]', dmErr);
+            return safeReply(interaction, {
+              content:
+                'No pude enviar el DM a **@batsmano** (revisa que tengas los mensajes directos abiertos para bots).'
+            });
+          }
+
+          return safeReply(interaction, {
+            content: `Tu sugerencia de **${suggestedTuber}** fue enviada por DM a **Batsmano**.`
           });
         }
       }
