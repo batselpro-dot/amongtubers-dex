@@ -40,6 +40,14 @@ const OWNER_USERNAME = 'batsmano';
 const SPAWN_TIMEOUT_MS = 2 * 60 * 1000;
 const MAX_FAILED_ATTEMPTS = 6;
 const COMMENT_SPAWN_CHANCE = 0.0125;
+const DEX_PAGE_SIZE = 15;
+
+const DEX_LANGUAGES = [
+  { code: 'E', label: '[🇪🇸] Hablantes del Español' },
+  { code: 'P', label: '[🇵🇹] Falantes de português' }
+];
+
+const dexSessions = new Map();
 
 function normalizeName(str) {
   return String(str || '')
@@ -49,7 +57,31 @@ function normalizeName(str) {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
-function normalizeTuberEntry(raw, idx = 0) {
+function inferLanguageCode(raw, idStr) {
+  const explicit = String(raw?.language || raw?.idioma || '').trim().toUpperCase();
+  if (['E', 'P', 'I', 'O'].includes(explicit)) return explicit;
+  const match = String(idStr || '').trim().match(/^([EPIO])-/i);
+  if (match) return match[1].toUpperCase();
+  return 'E';
+}
+
+function generateFormattedId(langCode, usedIds = new Set()) {
+  const prefix = ['E', 'P', 'I', 'O'].includes(String(langCode).toUpperCase())
+    ? String(langCode).toUpperCase()
+    : 'E';
+  const digits = '0123456789';
+  const letters = 'abcdefghijklmnopqrstuvwxyz';
+
+  for (let i = 0; i < 200; i++) {
+    const d = digits[Math.floor(Math.random() * digits.length)];
+    const l = letters[Math.floor(Math.random() * letters.length)];
+    const candidate = `${prefix}-${d}${l}`;
+    if (!usedIds.has(candidate)) return candidate;
+  }
+  return `${prefix}-0a`;
+}
+
+function normalizeTuberEntry(raw, idx = 0, usedIds = new Set()) {
   const name =
     raw?.name ||
     raw?.nombre ||
@@ -57,7 +89,12 @@ function normalizeTuberEntry(raw, idx = 0) {
     raw?.label ||
     raw?.creator ||
     `AmongTuber_${idx + 1}`;
-  const id = raw?.id || raw?.tubersId || normalizeName(name) || `tuber_${idx + 1}`;
+  const language = inferLanguageCode(raw, raw?.id || raw?.tubersId);
+  const rawId = String(raw?.id || raw?.tubersId || '').trim();
+  const idPattern = /^[EPIO]-[0-9][a-z]$/;
+  const id = idPattern.test(rawId) ? rawId : generateFormattedId(language, usedIds);
+  usedIds.add(id);
+
   const aliases = Array.isArray(raw?.aliases)
     ? raw.aliases
     : Array.isArray(raw?.alias)
@@ -75,7 +112,8 @@ function normalizeTuberEntry(raw, idx = 0) {
   const spawnWeight = Number(rawWeight);
 
   return {
-    id: String(id),
+    id,
+    language,
     name: String(name),
     aliases: aliases.map((a) => String(a)).filter(Boolean),
     rarity: String(rarity),
@@ -103,24 +141,30 @@ function extractRawTubersList(raw) {
 
 function loadTubersData() {
   const dataPath = path.join(__dirname, 'data.json');
+  const usedIds = new Set();
   if (!fs.existsSync(dataPath)) {
     return [
-      normalizeTuberEntry({
-        id: '3f',
-        nombre: 'Fillpilita',
-        alias: ['Fillpila'],
-        rareza: 'Legendario',
-        emojiRareza: '💛',
-        emoji: '<:Fillpila:1585144816348434613>',
-        pesoSpawn: 5,
-        frijolesBase: 120,
-        sprite: 'Fillpila.jpg'
-      })
+      normalizeTuberEntry(
+        {
+          id: 'E-3f',
+          language: 'E',
+          nombre: 'Fillpilita',
+          alias: ['Fillpila'],
+          rareza: 'Legendario',
+          emojiRareza: '💛',
+          emoji: '<:Fillpila:1585144816348434613>',
+          pesoSpawn: 5,
+          frijolesBase: 120,
+          sprite: 'Fillpila.jpg'
+        },
+        0,
+        usedIds
+      )
     ];
   }
   const raw = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
   const list = extractRawTubersList(raw);
-  return list.map((item, i) => normalizeTuberEntry(item, i));
+  return list.map((item, i) => normalizeTuberEntry(item, i, usedIds));
 }
 
 function getUniqueNamesParts(tuber) {
@@ -155,8 +199,54 @@ function formatInventoryLine(entry, catalogEntry) {
   const parts = getUniqueNamesParts(merged);
   const emojiPart = merged.emoji ? ` ${merged.emoji}` : '';
   const rarity = entry.rarity || merged.rarity || 'Común';
-  const id = merged.id || entry.tubersId || 'xx';
+  const id = merged.id || entry.tubersId || 'E-0a';
   return `(${entry.count}) ${parts.join('/')}${emojiPart} (${rarity}) - ID: ${id}`;
+}
+
+function buildDexCatalogPayload(sessionId, tubersList, langIndex, page) {
+  const langObj = DEX_LANGUAGES[langIndex] || DEX_LANGUAGES[0];
+  const filtered = tubersList.filter((t) => t.language === langObj.code);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / DEX_PAGE_SIZE));
+  const safePage = Math.min(Math.max(0, page), totalPages - 1);
+
+  const slice = filtered.slice(safePage * DEX_PAGE_SIZE, (safePage + 1) * DEX_PAGE_SIZE);
+  const lines = slice.map((tuber) => formatDexLine(tuber));
+  const description = lines.length
+    ? `${langObj.label} — Página ${safePage + 1}/${totalPages}\n\n${lines.join('\n')}`.slice(0, 4096)
+    : `${langObj.label}\n\nNo hay AmongTubers registrados en este idioma.`;
+
+  const embed = new EmbedBuilder()
+    .setTitle('AmongTubers disponibles:')
+    .setDescription(description)
+    .setColor(COLORS.BLUE)
+    .setTimestamp();
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`dex_prev:${sessionId}`)
+      .setLabel('◀')
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(safePage <= 0),
+    new ButtonBuilder()
+      .setCustomId(`dex_lang:${sessionId}`)
+      .setLabel('Tipo de AmongTubers')
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(`dex_next:${sessionId}`)
+      .setLabel('▶')
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(safePage >= totalPages - 1),
+    new ButtonBuilder()
+      .setCustomId(`dex_close:${sessionId}`)
+      .setLabel('Cerrar')
+      .setStyle(ButtonStyle.Danger)
+  );
+
+  return {
+    embeds: [embed],
+    components: [row],
+    safePage
+  };
 }
 
 let TUBERS = loadTubersData();
@@ -452,7 +542,7 @@ const commands = [
 
   new SlashCommandBuilder()
     .setName('dex')
-    .setDescription('Muestra todos los AmongTubers disponibles.'),
+    .setDescription('Muestra todos los AmongTubers disponibles por idioma y página.'),
 
   new SlashCommandBuilder()
     .setName('inventario')
@@ -463,15 +553,8 @@ const commands = [
     .setDescription('Muestra los créditos del creador del bot.'),
 
   new SlashCommandBuilder()
-    .setName('sugerencias')
-    .setDescription('Sugiere un AmongTuber nuevo para agregar a Among-Tubers Dex.')
-    .addStringOption((opt) =>
-      opt
-        .setName('amongtuber')
-        .setDescription('Nombre del AmongTuber que quieres sugerir')
-        .setRequired(true)
-        .setMaxLength(120)
-    ),
+    .setName('contacto')
+    .setDescription('Envía un mensaje, sugerencia, bug o nuevo AmongTuber a Batsmano.'),
 
   new SlashCommandBuilder()
     .setName('ayuda')
@@ -715,18 +798,19 @@ async function main() {
 
         if (interaction.commandName === 'dex') {
           TUBERS = loadTubersData();
-          const description = TUBERS.length
-            ? TUBERS.map((tuber) => formatDexLine(tuber)).join('\n').slice(0, 4096)
-            : 'No hay AmongTubers cargados en `data.json`.';
+          const sessionId = `${interaction.user.id}_${Date.now()}`;
+          const langIndex = 0;
+          const payload = buildDexCatalogPayload(sessionId, TUBERS, langIndex, 0);
 
-          const embed = new EmbedBuilder()
-            .setTitle('AmongTubers disponibles:')
-            .setDescription(description)
-            .setColor(COLORS.BLUE)
-            .setTimestamp();
+          dexSessions.set(sessionId, {
+            ownerId: interaction.user.id,
+            langIndex,
+            page: payload.safePage
+          });
 
           return safeReply(interaction, {
-            embeds: [embed]
+            embeds: payload.embeds,
+            components: payload.components
           });
         }
 
@@ -766,35 +850,30 @@ async function main() {
           });
         }
 
-        if (interaction.commandName === 'sugerencias') {
-          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
-          const suggestedTuber = interaction.options.getString('amongtuber', true).trim();
-          const ownerUser = await resolveBatsmanoUser(client, interaction.guild);
-
-          if (!ownerUser) {
-            return safeReply(interaction, {
-              content:
-                'No pude localizar a **@batsmano** para enviar el DM. Agrega `OWNER_ID` con tu ID numérico de Discord en Render e inténtalo de nuevo.'
-            });
-          }
-
-          const dmMessage =
-            `### Hola **Batsmano**\n` +
-            `El usuario ${interaction.user.username} te ha sugerido agregar **${suggestedTuber}** a Among-Tubers Dex`;
-
-          try {
-            await ownerUser.send(dmMessage);
-          } catch (dmErr) {
-            console.error('[SUGGESTION DM ERROR]', dmErr);
-            return safeReply(interaction, {
-              content:
-                'No pude enviar el DM a **@batsmano** (revisa que tengas los mensajes directos abiertos para bots).'
-            });
-          }
+        if (interaction.commandName === 'contacto') {
+          const row = new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+              .setCustomId('contact_btn:tuber')
+              .setLabel('Nuevo AmongTuber')
+              .setStyle(ButtonStyle.Primary),
+            new ButtonBuilder()
+              .setCustomId('contact_btn:bug')
+              .setLabel('Bug')
+              .setStyle(ButtonStyle.Danger),
+            new ButtonBuilder()
+              .setCustomId('contact_btn:sugerencia')
+              .setLabel('Sugerencias')
+              .setStyle(ButtonStyle.Success),
+            new ButtonBuilder()
+              .setCustomId('contact_btn:otros')
+              .setLabel('Otros')
+              .setStyle(ButtonStyle.Secondary)
+          );
 
           return safeReply(interaction, {
-            content: `Tu sugerencia de **${suggestedTuber}** fue enviada por DM a **Batsmano**.`
+            content: `¡Hola ${interaction.user.username}!, ¿Qué tipo de mensaje quieres envíar al creador del bot?(Batsmano ${BATSMANO_EMOJI})?`,
+            components: [row],
+            flags: MessageFlags.Ephemeral
           });
         }
 
@@ -807,10 +886,10 @@ async function main() {
                 '• `/spawnear` — Fuerza un spawn con `SPAWN_PASSWORD`; `nombre` tiene autocompletado y acepta `lista`.',
                 '• `/frijoles` — Consulta tu saldo actual de Frijoles.',
                 '• `/vender` — Vende una unidad de un AmongTuber de tu colección por Frijoles.',
-                '• `/dex` — Muestra todos los AmongTubers disponibles, IDs y emojis.',
+                '• `/dex` — Muestra todos los AmongTubers disponibles por idioma y página.',
                 '• `/inventario` — Muestra tu colección con conteo, alias, emoji, rareza e ID.',
                 '• `/creditos` — Muestra los créditos de Batsmano.',
-                '• `/sugerencias` — Envía un DM a `@batsmano` sugiriendo un AmongTuber nuevo.',
+                '• `/contacto` — Envía un mensaje, sugerencia, bug o nuevo AmongTuber a `@batsmano`.',
                 '• `/ayuda` — Muestra esta lista de comandos.'
               ].join('\n')
             )
@@ -823,108 +902,293 @@ async function main() {
         }
       }
 
-      if (interaction.isButton() && interaction.customId.startsWith('claim_btn:')) {
-        const spawnId = interaction.customId.split(':')[1];
-        const state = activeSpawns.get(interaction.guildId);
+      if (interaction.isButton()) {
+        if (
+          interaction.customId.startsWith('dex_prev:') ||
+          interaction.customId.startsWith('dex_next:') ||
+          interaction.customId.startsWith('dex_lang:') ||
+          interaction.customId.startsWith('dex_close:')
+        ) {
+          const [action, sessionId] = interaction.customId.split(':');
+          const session = dexSessions.get(sessionId);
 
-        if (!state || !state.active || state.spawnId !== spawnId) {
-          return safeReply(interaction, {
-            content: 'Este spawn ya no está disponible.',
-            flags: MessageFlags.Ephemeral
-          });
-        }
-
-        const modal = new ModalBuilder()
-          .setCustomId(`claim_modal:${spawnId}`)
-          .setTitle('Reclamar AmongTuber');
-
-        const input = new TextInputBuilder()
-          .setCustomId('tuber_name_input')
-          .setLabel('Escribe el nombre del AmongTuber')
-          .setStyle(TextInputStyle.Short)
-          .setRequired(true);
-
-        modal.addComponents(new ActionRowBuilder().addComponents(input));
-        return interaction.showModal(modal);
-      }
-
-      if (interaction.isModalSubmit() && interaction.customId.startsWith('claim_modal:')) {
-        const spawnId = interaction.customId.split(':')[1];
-        const state = activeSpawns.get(interaction.guildId);
-
-        if (!state || !state.active || state.spawnId !== spawnId) {
-          return safeReply(interaction, {
-            content: 'Este spawn ya cerró.',
-            flags: MessageFlags.Ephemeral
-          });
-        }
-
-        const guess = interaction.fields.getTextInputValue('tuber_name_input');
-
-        if (isValidTuberGuess(guess, state.tuber)) {
-          const tuberName = String(state.tuber.name || 'AmongTuber');
-          const tuberId = String(state.tuber.id || normalizeName(tuberName) || 'amongtuber');
-          const tuberRarity = String(state.tuber.rarity || 'Común');
-          const emojiPart = state.tuber.emoji ? ` ${state.tuber.emoji}` : '';
-          const expectedKey = normalizeName(tuberName);
-
-          const userDoc = await getOrCreateUser(interaction.user.id);
-          const existingEntry = userDoc.tubers.find(
-            (e) => normalizeName(e.name) === expectedKey
-          );
-
-          if (existingEntry) {
-            existingEntry.count += 1;
-          } else {
-            userDoc.tubers.push({
-              tubersId: tuberId,
-              name: tuberName,
-              rarity: tuberRarity,
-              value: state.tuber.value || 25,
-              count: 1
+          if (!session) {
+            return safeReply(interaction, {
+              content: 'Esta sesión de `/dex` ya expiró.',
+              flags: MessageFlags.Ephemeral
             });
           }
 
-          await userDoc.save();
+          if (action === 'dex_close') {
+            dexSessions.delete(sessionId);
+            await interaction.message.delete().catch(() => {});
+            return;
+          }
 
-          const totalCaught = userDoc.tubers.reduce(
-            (sum, entry) => sum + Number(entry.count || 0),
-            0
-          );
+          TUBERS = loadTubersData();
+          let langIndex = session.langIndex;
+          let page = session.page;
 
-          const claimMessage =
-            `## **¡Felicidades _<@${interaction.user.id}>_!**\n\n` +
-            ` ¡Reclamastes a **${tuberName}${emojiPart} (${tuberRarity})**!, este es tu AmongTuber número ${totalCaught}.\n` +
-            `-# ¡Sigue coleccionando más! ඩා`;
+          if (action === 'dex_lang') {
+            langIndex = (langIndex + 1) % DEX_LANGUAGES.length;
+            page = 0;
+          } else if (action === 'dex_prev') {
+            page = Math.max(0, page - 1);
+          } else if (action === 'dex_next') {
+            page = page + 1;
+          }
 
-          await finishSpawn(
-            client,
-            interaction.guildId,
-            'CLAIMED',
-            `<@${interaction.user.id}>`,
-            claimMessage
-          );
+          const payload = buildDexCatalogPayload(sessionId, TUBERS, langIndex, page);
+          session.langIndex = langIndex;
+          session.page = payload.safePage;
+          dexSessions.set(sessionId, session);
 
-          return safeReply(interaction, {
-            content: claimMessage
+          return interaction.update({
+            embeds: payload.embeds,
+            components: payload.components
           });
         }
 
-        state.failedAttempts += 1;
-        const remaining = MAX_FAILED_ATTEMPTS - state.failedAttempts;
+        if (interaction.customId.startsWith('contact_btn:')) {
+          const type = interaction.customId.split(':')[1];
 
-        if (remaining <= 0) {
-          await finishSpawn(client, interaction.guildId, 'EXPIRED');
+          if (type === 'tuber') {
+            const modal = new ModalBuilder()
+              .setCustomId('contact_modal:tuber')
+              .setTitle('Sugerir Nuevo AmongTuber');
+
+            const q1 = new TextInputBuilder()
+              .setCustomId('tuber_name')
+              .setLabel('¿Cual AmongTuber quieres que agreguen?')
+              .setStyle(TextInputStyle.Short)
+              .setRequired(true);
+
+            const q2 = new TextInputBuilder()
+              .setCustomId('tuber_lang')
+              .setLabel('Idioma del AmongTuber')
+              .setStyle(TextInputStyle.Short)
+              .setRequired(true);
+
+            const q3 = new TextInputBuilder()
+              .setCustomId('tuber_link')
+              .setLabel('Link de ese AmongTuber (de YouTube)')
+              .setStyle(TextInputStyle.Short)
+              .setRequired(true);
+
+            modal.addComponents(
+              new ActionRowBuilder().addComponents(q1),
+              new ActionRowBuilder().addComponents(q2),
+              new ActionRowBuilder().addComponents(q3)
+            );
+            return interaction.showModal(modal);
+          }
+
+          if (type === 'bug') {
+            const modal = new ModalBuilder()
+              .setCustomId('contact_modal:bug')
+              .setTitle('Reportar Bug');
+
+            const q1 = new TextInputBuilder()
+              .setCustomId('bug_detail')
+              .setLabel('¿Cuál es el bug de el Bot? (Explicar a detalle)')
+              .setStyle(TextInputStyle.Paragraph)
+              .setRequired(true);
+
+            modal.addComponents(new ActionRowBuilder().addComponents(q1));
+            return interaction.showModal(modal);
+          }
+
+          if (type === 'sugerencia') {
+            const modal = new ModalBuilder()
+              .setCustomId('contact_modal:sugerencia')
+              .setTitle('Enviar Sugerencia');
+
+            const q1 = new TextInputBuilder()
+              .setCustomId('suggestion_detail')
+              .setLabel('¿Cuál es la sugerencia que quieres que agreguen al bot?')
+              .setStyle(TextInputStyle.Paragraph)
+              .setRequired(true);
+
+            modal.addComponents(new ActionRowBuilder().addComponents(q1));
+            return interaction.showModal(modal);
+          }
+
+          if (type === 'otros') {
+            const modal = new ModalBuilder()
+              .setCustomId('contact_modal:otros')
+              .setTitle('Otros mensajes');
+
+            const q1 = new TextInputBuilder()
+              .setCustomId('other_detail')
+              .setLabel('¿Qué otra cosa quieres comunicar con Batsmano?')
+              .setStyle(TextInputStyle.Paragraph)
+              .setRequired(true);
+
+            modal.addComponents(new ActionRowBuilder().addComponents(q1));
+            return interaction.showModal(modal);
+          }
+        }
+
+        if (interaction.customId.startsWith('claim_btn:')) {
+          const spawnId = interaction.customId.split(':')[1];
+          const state = activeSpawns.get(interaction.guildId);
+
+          if (!state || !state.active || state.spawnId !== spawnId) {
+            return safeReply(interaction, {
+              content: 'Este spawn ya no está disponible.',
+              flags: MessageFlags.Ephemeral
+            });
+          }
+
+          const modal = new ModalBuilder()
+            .setCustomId(`claim_modal:${spawnId}`)
+            .setTitle('Reclamar AmongTuber');
+
+          const input = new TextInputBuilder()
+            .setCustomId('tuber_name_input')
+            .setLabel('Escribe el nombre del AmongTuber')
+            .setStyle(TextInputStyle.Short)
+            .setRequired(true);
+
+          modal.addComponents(new ActionRowBuilder().addComponents(input));
+          return interaction.showModal(modal);
+        }
+      }
+
+      if (interaction.isModalSubmit()) {
+        if (interaction.customId.startsWith('contact_modal:')) {
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+          const type = interaction.customId.split(':')[1];
+          const ownerUser = await resolveBatsmanoUser(client, interaction.guild);
+
+          if (!ownerUser) {
+            return safeReply(interaction, {
+              content:
+                'No pude localizar a **@batsmano** para enviar el DM. Agrega `OWNER_ID` con tu ID numérico de Discord en Render e inténtalo de nuevo.'
+            });
+          }
+
+          let dmMessage = '';
+          if (type === 'tuber') {
+            const tuberName = interaction.fields.getTextInputValue('tuber_name').trim();
+            const tuberLang = interaction.fields.getTextInputValue('tuber_lang').trim();
+            const tuberLink = interaction.fields.getTextInputValue('tuber_link').trim();
+            dmMessage =
+              `### Hola **Batsmano**\n` +
+              `El usuario **${interaction.user.username}** te ha sugerido agregar **${tuberName}** a Among-Tubers Dex\n` +
+              `• Idioma: ${tuberLang}\n` +
+              `• Link: ${tuberLink}`;
+          } else if (type === 'bug') {
+            const bugDetail = interaction.fields.getTextInputValue('bug_detail').trim();
+            dmMessage =
+              `### Hola **Batsmano**\n` +
+              `El usuario **${interaction.user.username}** reportó un **Bug**:\n${bugDetail}`;
+          } else if (type === 'sugerencia') {
+            const suggestionDetail = interaction.fields.getTextInputValue('suggestion_detail').trim();
+            dmMessage =
+              `### Hola **Batsmano**\n` +
+              `El usuario **${interaction.user.username}** envió una **Sugerencia**:\n${suggestionDetail}`;
+          } else {
+            const otherDetail = interaction.fields.getTextInputValue('other_detail').trim();
+            dmMessage =
+              `### Hola **Batsmano**\n` +
+              `El usuario **${interaction.user.username}** envió un mensaje (**Otros**):\n${otherDetail}`;
+          }
+
+          try {
+            await ownerUser.send(dmMessage);
+          } catch (dmErr) {
+            console.error('[CONTACT DM ERROR]', dmErr);
+            return safeReply(interaction, {
+              content:
+                'No pude enviar el DM a **@batsmano** (revisa que tengas los mensajes directos abiertos para bots).'
+            });
+          }
+
           return safeReply(interaction, {
-            content: 'Se agotaron los 6 intentos. El AmongTuber se ha escapado.',
+            content: 'Tu mensaje fue enviado por DM a **Batsmano**.'
+          });
+        }
+
+        if (interaction.customId.startsWith('claim_modal:')) {
+          const spawnId = interaction.customId.split(':')[1];
+          const state = activeSpawns.get(interaction.guildId);
+
+          if (!state || !state.active || state.spawnId !== spawnId) {
+            return safeReply(interaction, {
+              content: 'Este spawn ya cerró.',
+              flags: MessageFlags.Ephemeral
+            });
+          }
+
+          const guess = interaction.fields.getTextInputValue('tuber_name_input');
+
+          if (isValidTuberGuess(guess, state.tuber)) {
+            const tuberName = String(state.tuber.name || 'AmongTuber');
+            const tuberId = String(state.tuber.id || normalizeName(tuberName) || 'amongtuber');
+            const tuberRarity = String(state.tuber.rarity || 'Común');
+            const emojiPart = state.tuber.emoji ? ` ${state.tuber.emoji}` : '';
+            const expectedKey = normalizeName(tuberName);
+
+            const userDoc = await getOrCreateUser(interaction.user.id);
+            const existingEntry = userDoc.tubers.find(
+              (e) => normalizeName(e.name) === expectedKey
+            );
+
+            if (existingEntry) {
+              existingEntry.count += 1;
+            } else {
+              userDoc.tubers.push({
+                tubersId: tuberId,
+                name: tuberName,
+                rarity: tuberRarity,
+                value: state.tuber.value || 25,
+                count: 1
+              });
+            }
+
+            await userDoc.save();
+
+            const totalCaught = userDoc.tubers.reduce(
+              (sum, entry) => sum + Number(entry.count || 0),
+              0
+            );
+
+            const claimMessage =
+              `## **¡Felicidades _<@${interaction.user.id}>_!**\n\n` +
+              ` ¡Reclamastes a **${tuberName}${emojiPart} (${tuberRarity})**!, este es tu AmongTuber número ${totalCaught}.\n` +
+              `-# ¡Sigue coleccionando más! ඩා`;
+
+            await finishSpawn(
+              client,
+              interaction.guildId,
+              'CLAIMED',
+              `<@${interaction.user.id}>`,
+              claimMessage
+            );
+
+            return safeReply(interaction, {
+              content: claimMessage
+            });
+          }
+
+          state.failedAttempts += 1;
+          const remaining = MAX_FAILED_ATTEMPTS - state.failedAttempts;
+
+          if (remaining <= 0) {
+            await finishSpawn(client, interaction.guildId, 'EXPIRED');
+            return safeReply(interaction, {
+              content: 'Se agotaron los 6 intentos. El AmongTuber se ha escapado.',
+              flags: MessageFlags.Ephemeral
+            });
+          }
+
+          return safeReply(interaction, {
+            content: `Nombre incorrecto. Te quedan **${remaining}** intento(s).`,
             flags: MessageFlags.Ephemeral
           });
         }
-
-        return safeReply(interaction, {
-          content: `Nombre incorrecto. Te quedan **${remaining}** intento(s).`,
-          flags: MessageFlags.Ephemeral
-        });
       }
     } catch (err) {
       if (err.code === 10062 || err.code === 40060) return;
