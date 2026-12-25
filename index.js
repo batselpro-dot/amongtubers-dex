@@ -37,16 +37,10 @@ const COLORS = {
 
 const BATSMANO_EMOJI = '<:Batsmano:1585144826402185226>';
 const OWNER_USERNAME = 'batsmano';
-const IDK_KEY = 'Z#xB$A/#eHu';
 const SPAWN_TIMEOUT_MS = 2 * 60 * 1000;
 const MAX_FAILED_ATTEMPTS = 6;
-const DEFAULT_COMMENT_SPAWN_CHANCE = 0.005;
-const DEFAULT_MIN_SPAWN_MINUTES = 7;
-const DEFAULT_MAX_SPAWN_MINUTES = 180;
+const COMMENT_SPAWN_CHANCE = 0.005;
 const DEX_PAGE_SIZE = 15;
-const MAX_MASS_PER_SEC = 5;
-const MAX_MASS_DURATION_SEC = 120;
-const MAX_MASS_TOTAL_SPAWNS = 60;
 
 const DEX_LANGUAGES = [
   { code: 'E', label: '[🇪🇸] Hablantes del Español' },
@@ -55,8 +49,6 @@ const DEX_LANGUAGES = [
 
 const dexSessions = new Map();
 const contactReports = new Map();
-const guildSpawnSettings = new Map();
-const activeMassSpawns = new Map();
 
 function normalizeName(str) {
   return String(str || '')
@@ -174,73 +166,6 @@ function loadTubersData() {
   const raw = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
   const list = extractRawTubersList(raw);
   return list.map((item, i) => normalizeTuberEntry(item, i, usedIds));
-}
-
-function getGuildSpawnSettings(guildId) {
-  if (!guildSpawnSettings.has(guildId)) {
-    guildSpawnSettings.set(guildId, {
-      minMinutes: DEFAULT_MIN_SPAWN_MINUTES,
-      maxMinutes: DEFAULT_MAX_SPAWN_MINUTES,
-      commentChance: DEFAULT_COMMENT_SPAWN_CHANCE
-    });
-  }
-  return guildSpawnSettings.get(guildId);
-}
-
-function stopMassSpawn(guildId, reason = 'manual') {
-  const current = activeMassSpawns.get(guildId);
-  if (!current) return false;
-
-  current.stopped = true;
-  if (current.interval) clearInterval(current.interval);
-  if (current.stopTimer) clearTimeout(current.stopTimer);
-  activeMassSpawns.delete(guildId);
-  console.log(`[MASS SPAWN] Detenido en ${guildId} (${reason}, enviados: ${current.sentCount})`);
-  return true;
-}
-
-function buildIdkPanelPayload(guildId) {
-  const settings = getGuildSpawnSettings(guildId);
-  const mass = activeMassSpawns.get(guildId);
-  const massStatus = mass && !mass.stopped
-    ? `Activa (${mass.sentCount}/${mass.maxSpawns} enviados)`
-    : 'Inactiva';
-
-  const embed = new EmbedBuilder()
-    .setTitle('Panel /idk')
-    .setDescription(
-      [
-        'Elige una acción para este servidor:',
-        `• Oleada actual: **${massStatus}**`,
-        `• Mínimo actual: **${settings.minMinutes} min**`,
-        `• Máximo actual: **${settings.maxMinutes} min**`,
-        `• Probabilidad por mensaje: **${(settings.commentChance * 100).toFixed(2)}%**`
-      ].join('\n')
-    )
-    .setColor(COLORS.GOLD)
-    .setTimestamp();
-
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId('idk_btn:mass')
-      .setLabel('Spawn Masivo')
-      .setStyle(ButtonStyle.Success),
-    new ButtonBuilder()
-      .setCustomId('idk_btn:stop_mass')
-      .setLabel('Parar Oleada')
-      .setStyle(ButtonStyle.Danger)
-      .setDisabled(!mass || mass.stopped),
-    new ButtonBuilder()
-      .setCustomId('idk_btn:settings')
-      .setLabel('Cambios de Spawn')
-      .setStyle(ButtonStyle.Primary),
-    new ButtonBuilder()
-      .setCustomId('idk_btn:close')
-      .setLabel('Cerrar')
-      .setStyle(ButtonStyle.Secondary)
-  );
-
-  return { embeds: [embed], components: [row] };
 }
 
 function getUniqueNamesParts(tuber) {
@@ -386,6 +311,18 @@ function buildContactModerationRow(reportId, disabled = false) {
 let TUBERS = loadTubersData();
 const activeSpawns = new Map();
 
+function getActiveSpawn(guildId, spawnId = null) {
+  if (spawnId && activeSpawns.has(spawnId)) {
+    const byId = activeSpawns.get(spawnId);
+    if (byId?.active) return byId;
+  }
+  const byGuild = activeSpawns.get(guildId);
+  if (byGuild?.active) {
+    if (!spawnId || byGuild.spawnId === spawnId) return byGuild;
+  }
+  return null;
+}
+
 function pickWeightedTuber(list) {
   if (!list.length) return null;
   const totalWeight = list.reduce(
@@ -401,12 +338,9 @@ function pickWeightedTuber(list) {
   return list[list.length - 1];
 }
 
-function getRandomSpawnDelayMs(guildId = null) {
-  const settings = guildId ? getGuildSpawnSettings(guildId) : null;
-  const minMin = settings?.minMinutes ?? DEFAULT_MIN_SPAWN_MINUTES;
-  const maxMin = Math.max(minMin, settings?.maxMinutes ?? DEFAULT_MAX_SPAWN_MINUTES);
-  const minMs = minMin * 60 * 1000;
-  const maxMs = maxMin * 60 * 1000;
+function getRandomSpawnDelayMs() {
+  const minMs = 7 * 60 * 1000;
+  const maxMs = 180 * 60 * 1000;
   return Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
 }
 
@@ -515,12 +449,11 @@ function buildClaimRow(spawnId, disabled = false) {
   );
 }
 
-async function scheduleNextSpawn(client, guildId, delayMs = null) {
-  const actualDelay = delayMs ?? getRandomSpawnDelayMs(guildId);
+async function scheduleNextSpawn(client, guildId, delayMs = getRandomSpawnDelayMs()) {
   const current = activeSpawns.get(guildId);
   if (current?.timer) clearTimeout(current.timer);
 
-  const nextSpawnAt = Date.now() + actualDelay;
+  const nextSpawnAt = Date.now() + delayMs;
   await GuildConfig.findOneAndUpdate(
     { guildId },
     { $set: { hasActiveSpawn: false, nextSpawnAt } },
@@ -533,7 +466,7 @@ async function scheduleNextSpawn(client, guildId, delayMs = null) {
     } catch (err) {
       console.error('[SPAWN TIMER ERROR]', err);
     }
-  }, actualDelay);
+  }, delayMs);
 
   activeSpawns.set(guildId, { ...(current || {}), timer, active: false });
 }
@@ -571,6 +504,7 @@ async function finishSpawn(client, guildId, outcome, claimerMention = null, cust
   }
 
   activeSpawns.delete(guildId);
+  activeSpawns.delete(state.spawnId);
   await scheduleNextSpawn(client, guildId).catch((err) => {
     console.error('[SCHEDULE SPAWN ERROR]', err);
   });
@@ -592,6 +526,7 @@ async function trySpawnInGuild(client, guildId, trigger = 'timer', forcedTuber =
     if (existing.timeoutHandle) clearTimeout(existing.timeoutHandle);
     existing.active = false;
     activeSpawns.delete(guildId);
+    if (existing.spawnId) activeSpawns.delete(existing.spawnId);
   }
 
   const rawTuber = forcedTuber || pickWeightedTuber(TUBERS);
@@ -621,7 +556,7 @@ async function trySpawnInGuild(client, guildId, trigger = 'timer', forcedTuber =
     finishSpawn(client, guildId, 'EXPIRED').catch(console.error);
   }, SPAWN_TIMEOUT_MS);
 
-  activeSpawns.set(guildId, {
+  const state = {
     spawnId,
     guildId,
     tuber,
@@ -630,55 +565,12 @@ async function trySpawnInGuild(client, guildId, trigger = 'timer', forcedTuber =
     failedAttempts: 0,
     timeoutHandle,
     timer: null
-  });
+  };
+
+  activeSpawns.set(guildId, state);
+  activeSpawns.set(spawnId, state);
 
   return true;
-}
-
-async function sendStandaloneMassSpawn(client, channel, guildId, runState) {
-  if (!runState || runState.stopped) return;
-  if (Date.now() >= runState.endsAt || runState.sentCount >= runState.maxSpawns) {
-    stopMassSpawn(guildId, 'completed');
-    return;
-  }
-
-  TUBERS = loadTubersData();
-  if (!TUBERS.length) return;
-
-  runState.sentCount += 1;
-  const tuber = normalizeTuberEntry(pickWeightedTuber(TUBERS));
-  const spawnId = `mass_${guildId}_${runState.runId}_${runState.sentCount}`;
-  const { embed, files } = buildSpawnEmbed(tuber, 'ACTIVE');
-
-  const message = await channel.send({
-    embeds: [embed],
-    files,
-    components: [buildClaimRow(spawnId, false)]
-  });
-
-  const timeoutHandle = setTimeout(() => {
-    const entry = activeSpawns.get(spawnId);
-    if (!entry || !entry.active) return;
-    entry.active = false;
-    activeSpawns.delete(spawnId);
-    const { embed: expEmbed } = buildSpawnEmbed(
-      tuber,
-      'EXPIRED',
-      `Nadie logró reclamar a **${tuber.name}**${tuber.emoji ? ` ${tuber.emoji}` : ''} a tiempo.`
-    );
-    message.edit({ embeds: [expEmbed], components: [buildClaimRow(spawnId, true)] }).catch(() => {});
-  }, SPAWN_TIMEOUT_MS);
-
-  activeSpawns.set(spawnId, {
-    spawnId,
-    guildId,
-    tuber,
-    message,
-    active: true,
-    failedAttempts: 0,
-    timeoutHandle,
-    isMass: true
-  });
 }
 
 const commands = [
@@ -708,16 +600,6 @@ const commands = [
         .setDescription('Elige de la lista (o escribe "lista" para ver todos)')
         .setRequired(false)
         .setAutocomplete(true)
-    ),
-
-  new SlashCommandBuilder()
-    .setName('idk')
-    .setDescription('Panel secreto de control de spawns (requiere clave).')
-    .addStringOption((opt) =>
-      opt
-        .setName('clave')
-        .setDescription('Clave secreta para /idk')
-        .setRequired(true)
     ),
 
   new SlashCommandBuilder()
@@ -825,8 +707,7 @@ async function main() {
     if (!config.spawnChannelId || config.hasActiveSpawn) return;
     if (message.channel.id !== config.spawnChannelId) return;
 
-    const settings = getGuildSpawnSettings(message.guild.id);
-    if (Math.random() < settings.commentChance) {
+    if (Math.random() < COMMENT_SPAWN_CHANCE) {
       await trySpawnInGuild(client, message.guild.id, 'comment').catch(console.error);
     }
   });
@@ -878,6 +759,7 @@ async function main() {
           if (prev?.timeoutHandle) clearTimeout(prev.timeoutHandle);
           if (prev?.timer) clearTimeout(prev.timer);
           activeSpawns.delete(guildId);
+          if (prev?.spawnId) activeSpawns.delete(prev.spawnId);
 
           await GuildConfig.findOneAndUpdate(
             { guildId },
@@ -885,7 +767,7 @@ async function main() {
               $set: {
                 spawnChannelId: channel.id,
                 hasActiveSpawn: false,
-                nextSpawnAt: Date.now() + getRandomSpawnDelayMs(guildId)
+                nextSpawnAt: Date.now() + getRandomSpawnDelayMs()
               }
             },
             { upsert: true }
@@ -947,22 +829,6 @@ async function main() {
             content: forcedTuber
               ? `Spawn forzado de **${formatTuberChoiceLabel(forcedTuber)}** enviado.`
               : 'Spawn aleatorio forzado enviado.'
-          });
-        }
-
-        if (interaction.commandName === 'idk') {
-          const clave = interaction.options.getString('clave', true);
-          if (clave !== IDK_KEY) {
-            return safeReply(interaction, {
-              content: 'Clave incorrecta para `/idk`.',
-              flags: MessageFlags.Ephemeral
-            });
-          }
-
-          const payload = buildIdkPanelPayload(interaction.guildId);
-          return safeReply(interaction, {
-            ...payload,
-            flags: MessageFlags.Ephemeral
           });
         }
 
@@ -1095,7 +961,6 @@ async function main() {
               [
                 '• `/autorizar-canal` — Autoriza el único canal de texto para spawns (requiere **Gestionar servidor**).',
                 '• `/spawnear` — Fuerza un spawn con `SPAWN_PASSWORD`; `nombre` tiene autocompletado y acepta `lista`.',
-                '• `/idk` — Panel secreto de Spawn Masivo, parar oleada y ajustes de spawn (requiere clave).',
                 '• `/frijoles` — Consulta tu saldo actual de Frijoles.',
                 '• `/vender` — Vende una unidad de un AmongTuber de tu colección por Frijoles.',
                 '• `/dex` — Muestra todos los AmongTubers disponibles por idioma y página.',
@@ -1115,88 +980,6 @@ async function main() {
       }
 
       if (interaction.isButton()) {
-        if (interaction.customId.startsWith('idk_btn:')) {
-          const action = interaction.customId.split(':')[1];
-
-          if (action === 'close') {
-            return interaction.update({
-              content: 'Panel `/idk` cerrado.',
-              embeds: [],
-              components: []
-            });
-          }
-
-          if (action === 'stop_mass') {
-            const stopped = stopMassSpawn(interaction.guildId, 'button');
-            const payload = buildIdkPanelPayload(interaction.guildId);
-            return interaction.update({
-              content: stopped
-                ? 'Oleada de Spawn Masivo detenida.'
-                : 'No había ninguna oleada activa en este servidor.',
-              ...payload
-            });
-          }
-
-          if (action === 'mass') {
-            const modal = new ModalBuilder()
-              .setCustomId('idk_modal:mass')
-              .setTitle('Spawn Masivo');
-
-            const perSecInput = new TextInputBuilder()
-              .setCustomId('per_sec')
-              .setLabel('¿Cuántos AmongTubers por segundo?')
-              .setStyle(TextInputStyle.Short)
-              .setRequired(true);
-
-            const durationInput = new TextInputBuilder()
-              .setCustomId('duration_sec')
-              .setLabel('¿Cuánto durará el Spawn Masivo? (seg)')
-              .setStyle(TextInputStyle.Short)
-              .setRequired(true);
-
-            modal.addComponents(
-              new ActionRowBuilder().addComponents(perSecInput),
-              new ActionRowBuilder().addComponents(durationInput)
-            );
-            return interaction.showModal(modal);
-          }
-
-          if (action === 'settings') {
-            const settings = getGuildSpawnSettings(interaction.guildId);
-            const modal = new ModalBuilder()
-              .setCustomId('idk_modal:settings')
-              .setTitle('Cambios de Spawn');
-
-            const minInput = new TextInputBuilder()
-              .setCustomId('min_minutes')
-              .setLabel('Tiempo mínimo de spawn (en minutos)')
-              .setStyle(TextInputStyle.Short)
-              .setValue(String(settings.minMinutes))
-              .setRequired(true);
-
-            const maxInput = new TextInputBuilder()
-              .setCustomId('max_minutes')
-              .setLabel('Tiempo máximo de spawn (en minutos)')
-              .setStyle(TextInputStyle.Short)
-              .setValue(String(settings.maxMinutes))
-              .setRequired(true);
-
-            const chanceInput = new TextInputBuilder()
-              .setCustomId('comment_chance')
-              .setLabel('Probabilidad por mensaje % (orig. 0.5)')
-              .setStyle(TextInputStyle.Short)
-              .setValue(String(settings.commentChance * 100))
-              .setRequired(true);
-
-            modal.addComponents(
-              new ActionRowBuilder().addComponents(minInput),
-              new ActionRowBuilder().addComponents(maxInput),
-              new ActionRowBuilder().addComponents(chanceInput)
-            );
-            return interaction.showModal(modal);
-          }
-        }
-
         if (
           interaction.customId.startsWith('dex_prev:') ||
           interaction.customId.startsWith('dex_next:') ||
@@ -1365,9 +1148,9 @@ async function main() {
 
         if (interaction.customId.startsWith('claim_btn:')) {
           const spawnId = interaction.customId.split(':')[1];
-          const state = activeSpawns.get(spawnId);
+          const state = getActiveSpawn(interaction.guildId, spawnId);
 
-          if (!state || !state.active) {
+          if (!state) {
             return safeReply(interaction, {
               content: 'Este spawn ya no está disponible.',
               flags: MessageFlags.Ephemeral
@@ -1375,7 +1158,7 @@ async function main() {
           }
 
           const modal = new ModalBuilder()
-            .setCustomId(`claim_modal:${spawnId}`)
+            .setCustomId(`claim_modal:${state.spawnId}`)
             .setTitle('Reclamar AmongTuber');
 
           const input = new TextInputBuilder()
@@ -1390,116 +1173,6 @@ async function main() {
       }
 
       if (interaction.isModalSubmit()) {
-        if (interaction.customId === 'idk_modal:mass') {
-          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
-          const config = await getOrCreateGuildConfig(interaction.guildId);
-          if (!config.spawnChannelId) {
-            return safeReply(interaction, {
-              content: 'Primero autoriza un canal con `/autorizar-canal`.'
-            });
-          }
-
-          const perSec = Number(interaction.fields.getTextInputValue('per_sec').trim());
-          const durationSec = Number(interaction.fields.getTextInputValue('duration_sec').trim());
-
-          if (!Number.isFinite(perSec) || perSec <= 0 || !Number.isFinite(durationSec) || durationSec <= 0) {
-            return safeReply(interaction, {
-              content: 'Ingresa números válidos mayores a 0 para cantidad por segundo y duración.'
-            });
-          }
-
-          const cappedPerSec = Math.min(perSec, MAX_MASS_PER_SEC);
-          const cappedDurationSec = Math.min(durationSec, MAX_MASS_DURATION_SEC);
-          const intervalMs = Math.max(250, Math.floor(1000 / cappedPerSec));
-          const maxSpawns = Math.min(
-            MAX_MASS_TOTAL_SPAWNS,
-            Math.max(1, Math.ceil(cappedDurationSec * cappedPerSec))
-          );
-
-          const channel = await client.channels.fetch(config.spawnChannelId).catch(() => null);
-          if (!channel || !channel.isTextBased()) {
-            return safeReply(interaction, {
-              content: 'No pude acceder al canal autorizado.'
-            });
-          }
-
-          stopMassSpawn(interaction.guildId, 'replaced');
-
-          const runState = {
-            runId: Date.now(),
-            stopped: false,
-            inFlight: false,
-            sentCount: 0,
-            maxSpawns,
-            endsAt: Date.now() + cappedDurationSec * 1000,
-            interval: null,
-            stopTimer: null
-          };
-
-          const tick = async () => {
-            if (runState.stopped || runState.inFlight) return;
-            if (Date.now() >= runState.endsAt || runState.sentCount >= runState.maxSpawns) {
-              stopMassSpawn(interaction.guildId, 'finished');
-              return;
-            }
-            runState.inFlight = true;
-            try {
-              await sendStandaloneMassSpawn(client, channel, interaction.guildId, runState);
-            } catch (err) {
-              console.error('[MASS SPAWN ERROR]', err);
-            } finally {
-              runState.inFlight = false;
-            }
-          };
-
-          runState.interval = setInterval(tick, intervalMs);
-          runState.stopTimer = setTimeout(() => {
-            stopMassSpawn(interaction.guildId, 'timeout');
-          }, cappedDurationSec * 1000);
-
-          activeMassSpawns.set(interaction.guildId, runState);
-          await tick();
-
-          return safeReply(interaction, {
-            content:
-              `Spawn Masivo iniciado en <#${channel.id}>: **${cappedPerSec}/seg** (tope ${MAX_MASS_PER_SEC}/seg) durante **${cappedDurationSec}s** (máx ${maxSpawns} spawns; los anteriores siguen activos).`
-          });
-        }
-
-        if (interaction.customId === 'idk_modal:settings') {
-          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
-          const minMinutes = Number(interaction.fields.getTextInputValue('min_minutes').trim());
-          const maxMinutes = Number(interaction.fields.getTextInputValue('max_minutes').trim());
-          const chancePercent = Number(interaction.fields.getTextInputValue('comment_chance').trim());
-
-          if (
-            !Number.isFinite(minMinutes) ||
-            !Number.isFinite(maxMinutes) ||
-            !Number.isFinite(chancePercent) ||
-            minMinutes <= 0 ||
-            maxMinutes < minMinutes ||
-            chancePercent < 0 ||
-            chancePercent > 100
-          ) {
-            return safeReply(interaction, {
-              content: 'Valores inválidos. Verifica que mín > 0, máx >= mín y probabilidad esté entre 0 y 100.'
-            });
-          }
-
-          const settings = getGuildSpawnSettings(interaction.guildId);
-          settings.minMinutes = minMinutes;
-          settings.maxMinutes = maxMinutes;
-          settings.commentChance = chancePercent / 100;
-
-          await scheduleNextSpawn(client, interaction.guildId).catch(() => {});
-
-          return safeReply(interaction, {
-            content: `Ajustes actualizados: mín **${minMinutes} min**, máx **${maxMinutes} min**, probabilidad por mensaje **${chancePercent}%**.`
-          });
-        }
-
         if (interaction.customId.startsWith('contact_modal:')) {
           await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
@@ -1625,9 +1298,9 @@ async function main() {
 
         if (interaction.customId.startsWith('claim_modal:')) {
           const spawnId = interaction.customId.split(':')[1];
-          const state = activeSpawns.get(spawnId);
+          const state = getActiveSpawn(interaction.guildId, spawnId);
 
-          if (!state || !state.active) {
+          if (!state) {
             return safeReply(interaction, {
               content: 'Este spawn ya cerró.',
               flags: MessageFlags.Ephemeral
@@ -1672,23 +1345,13 @@ async function main() {
               ` ¡Reclamastes a **${tuberName}${emojiPart} (${tuberRarity})**!, este es tu AmongTuber número ${totalCaught}.\n` +
               `-# ¡Sigue coleccionando más! ඩා`;
 
-            state.active = false;
-            if (state.timeoutHandle) clearTimeout(state.timeoutHandle);
-            activeSpawns.delete(spawnId);
-
-            const { embed } = buildSpawnEmbed(state.tuber, 'CLAIMED', claimMessage);
-            await state.message.edit({
-              embeds: [embed],
-              components: [buildClaimRow(spawnId, true)]
-            }).catch(() => {});
-
-            if (!state.isMass) {
-              await GuildConfig.findOneAndUpdate(
-                { guildId: state.guildId },
-                { $set: { hasActiveSpawn: false } }
-              ).catch(() => {});
-              await scheduleNextSpawn(client, state.guildId).catch(() => {});
-            }
+            await finishSpawn(
+              client,
+              state.guildId,
+              'CLAIMED',
+              `<@${interaction.user.id}>`,
+              claimMessage
+            );
 
             return safeReply(interaction, {
               content: claimMessage
@@ -1699,28 +1362,7 @@ async function main() {
           const remaining = MAX_FAILED_ATTEMPTS - state.failedAttempts;
 
           if (remaining <= 0) {
-            state.active = false;
-            if (state.timeoutHandle) clearTimeout(state.timeoutHandle);
-            activeSpawns.delete(spawnId);
-
-            const { embed } = buildSpawnEmbed(
-              state.tuber,
-              'EXPIRED',
-              `Nadie logró reclamar a **${state.tuber.name}**${state.tuber.emoji ? ` ${state.tuber.emoji}` : ''} a tiempo o se agotaron los ${MAX_FAILED_ATTEMPTS} intentos.`
-            );
-            await state.message.edit({
-              embeds: [embed],
-              components: [buildClaimRow(spawnId, true)]
-            }).catch(() => {});
-
-            if (!state.isMass) {
-              await GuildConfig.findOneAndUpdate(
-                { guildId: state.guildId },
-                { $set: { hasActiveSpawn: false } }
-              ).catch(() => {});
-              await scheduleNextSpawn(client, state.guildId).catch(() => {});
-            }
-
+            await finishSpawn(client, state.guildId, 'EXPIRED');
             return safeReply(interaction, {
               content: 'Se agotaron los 6 intentos. El AmongTuber se ha escapado.',
               flags: MessageFlags.Ephemeral
