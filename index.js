@@ -44,6 +44,9 @@ const DEFAULT_COMMENT_SPAWN_CHANCE = 0.005;
 const DEFAULT_MIN_SPAWN_MINUTES = 7;
 const DEFAULT_MAX_SPAWN_MINUTES = 180;
 const DEX_PAGE_SIZE = 15;
+const MAX_MASS_PER_SEC = 5;
+const MAX_MASS_DURATION_SEC = 120;
+const MAX_MASS_TOTAL_SPAWNS = 60;
 
 const DEX_LANGUAGES = [
   { code: 'E', label: '[🇪🇸] Hablantes del Español' },
@@ -182,6 +185,62 @@ function getGuildSpawnSettings(guildId) {
     });
   }
   return guildSpawnSettings.get(guildId);
+}
+
+function stopMassSpawn(guildId, reason = 'manual') {
+  const current = activeMassSpawns.get(guildId);
+  if (!current) return false;
+
+  current.stopped = true;
+  if (current.interval) clearInterval(current.interval);
+  if (current.stopTimer) clearTimeout(current.stopTimer);
+  activeMassSpawns.delete(guildId);
+  console.log(`[MASS SPAWN] Detenido en ${guildId} (${reason}, enviados: ${current.sentCount})`);
+  return true;
+}
+
+function buildIdkPanelPayload(guildId) {
+  const settings = getGuildSpawnSettings(guildId);
+  const mass = activeMassSpawns.get(guildId);
+  const massStatus = mass && !mass.stopped
+    ? `Activa (${mass.sentCount}/${mass.maxSpawns} enviados)`
+    : 'Inactiva';
+
+  const embed = new EmbedBuilder()
+    .setTitle('Panel /idk')
+    .setDescription(
+      [
+        'Elige una acción para este servidor:',
+        `• Oleada actual: **${massStatus}**`,
+        `• Mínimo actual: **${settings.minMinutes} min**`,
+        `• Máximo actual: **${settings.maxMinutes} min**`,
+        `• Probabilidad por mensaje: **${(settings.commentChance * 100).toFixed(2)}%**`
+      ].join('\n')
+    )
+    .setColor(COLORS.GOLD)
+    .setTimestamp();
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('idk_btn:mass')
+      .setLabel('Spawn Masivo')
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId('idk_btn:stop_mass')
+      .setLabel('Parar Oleada')
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(!mass || mass.stopped),
+    new ButtonBuilder()
+      .setCustomId('idk_btn:settings')
+      .setLabel('Cambios de Spawn')
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId('idk_btn:close')
+      .setLabel('Cerrar')
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [row] };
 }
 
 function getUniqueNamesParts(tuber) {
@@ -576,12 +635,19 @@ async function trySpawnInGuild(client, guildId, trigger = 'timer', forcedTuber =
   return true;
 }
 
-async function sendStandaloneMassSpawn(client, channel, guildId) {
+async function sendStandaloneMassSpawn(client, channel, guildId, runState) {
+  if (!runState || runState.stopped) return;
+  if (Date.now() >= runState.endsAt || runState.sentCount >= runState.maxSpawns) {
+    stopMassSpawn(guildId, 'completed');
+    return;
+  }
+
   TUBERS = loadTubersData();
   if (!TUBERS.length) return;
 
+  runState.sentCount += 1;
   const tuber = normalizeTuberEntry(pickWeightedTuber(TUBERS));
-  const spawnId = `mass_${guildId}_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+  const spawnId = `mass_${guildId}_${runState.runId}_${runState.sentCount}`;
   const { embed, files } = buildSpawnEmbed(tuber, 'ACTIVE');
 
   const message = await channel.send({
@@ -893,38 +959,9 @@ async function main() {
             });
           }
 
-          const settings = getGuildSpawnSettings(interaction.guildId);
-          const embed = new EmbedBuilder()
-            .setTitle('Panel /idk')
-            .setDescription(
-              [
-                'Elige una acción para este servidor:',
-                `• Mínimo actual: **${settings.minMinutes} min**`,
-                `• Máximo actual: **${settings.maxMinutes} min**`,
-                `• Probabilidad por mensaje: **${(settings.commentChance * 100).toFixed(2)}%**`
-              ].join('\n')
-            )
-            .setColor(COLORS.GOLD)
-            .setTimestamp();
-
-          const row = new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-              .setCustomId('idk_btn:mass')
-              .setLabel('Spawn Masivo')
-              .setStyle(ButtonStyle.Success),
-            new ButtonBuilder()
-              .setCustomId('idk_btn:settings')
-              .setLabel('Cambios de Spawn')
-              .setStyle(ButtonStyle.Primary),
-            new ButtonBuilder()
-              .setCustomId('idk_btn:close')
-              .setLabel('Cerrar')
-              .setStyle(ButtonStyle.Secondary)
-          );
-
+          const payload = buildIdkPanelPayload(interaction.guildId);
           return safeReply(interaction, {
-            embeds: [embed],
-            components: [row],
+            ...payload,
             flags: MessageFlags.Ephemeral
           });
         }
@@ -1058,7 +1095,7 @@ async function main() {
               [
                 '• `/autorizar-canal` — Autoriza el único canal de texto para spawns (requiere **Gestionar servidor**).',
                 '• `/spawnear` — Fuerza un spawn con `SPAWN_PASSWORD`; `nombre` tiene autocompletado y acepta `lista`.',
-                '• `/idk` — Panel secreto de Spawn Masivo y ajustes de spawn (requiere clave).',
+                '• `/idk` — Panel secreto de Spawn Masivo, parar oleada y ajustes de spawn (requiere clave).',
                 '• `/frijoles` — Consulta tu saldo actual de Frijoles.',
                 '• `/vender` — Vende una unidad de un AmongTuber de tu colección por Frijoles.',
                 '• `/dex` — Muestra todos los AmongTubers disponibles por idioma y página.',
@@ -1086,6 +1123,17 @@ async function main() {
               content: 'Panel `/idk` cerrado.',
               embeds: [],
               components: []
+            });
+          }
+
+          if (action === 'stop_mass') {
+            const stopped = stopMassSpawn(interaction.guildId, 'button');
+            const payload = buildIdkPanelPayload(interaction.guildId);
+            return interaction.update({
+              content: stopped
+                ? 'Oleada de Spawn Masivo detenida.'
+                : 'No había ninguna oleada activa en este servidor.',
+              ...payload
             });
           }
 
@@ -1361,36 +1409,61 @@ async function main() {
             });
           }
 
-          const cappedPerSec = Math.min(perSec, 5);
-          const cappedDurationSec = Math.min(durationSec, 120);
-          const intervalMs = Math.max(200, Math.floor(1000 / cappedPerSec));
-          const channel = await client.channels.fetch(config.spawnChannelId).catch(() => null);
+          const cappedPerSec = Math.min(perSec, MAX_MASS_PER_SEC);
+          const cappedDurationSec = Math.min(durationSec, MAX_MASS_DURATION_SEC);
+          const intervalMs = Math.max(250, Math.floor(1000 / cappedPerSec));
+          const maxSpawns = Math.min(
+            MAX_MASS_TOTAL_SPAWNS,
+            Math.max(1, Math.ceil(cappedDurationSec * cappedPerSec))
+          );
 
+          const channel = await client.channels.fetch(config.spawnChannelId).catch(() => null);
           if (!channel || !channel.isTextBased()) {
             return safeReply(interaction, {
               content: 'No pude acceder al canal autorizado.'
             });
           }
 
-          const prevMass = activeMassSpawns.get(interaction.guildId);
-          if (prevMass?.interval) clearInterval(prevMass.interval);
-          if (prevMass?.stopTimer) clearTimeout(prevMass.stopTimer);
+          stopMassSpawn(interaction.guildId, 'replaced');
 
-          const interval = setInterval(() => {
-            sendStandaloneMassSpawn(client, channel, interaction.guildId).catch((err) => {
+          const runState = {
+            runId: Date.now(),
+            stopped: false,
+            inFlight: false,
+            sentCount: 0,
+            maxSpawns,
+            endsAt: Date.now() + cappedDurationSec * 1000,
+            interval: null,
+            stopTimer: null
+          };
+
+          const tick = async () => {
+            if (runState.stopped || runState.inFlight) return;
+            if (Date.now() >= runState.endsAt || runState.sentCount >= runState.maxSpawns) {
+              stopMassSpawn(interaction.guildId, 'finished');
+              return;
+            }
+            runState.inFlight = true;
+            try {
+              await sendStandaloneMassSpawn(client, channel, interaction.guildId, runState);
+            } catch (err) {
               console.error('[MASS SPAWN ERROR]', err);
-            });
-          }, intervalMs);
+            } finally {
+              runState.inFlight = false;
+            }
+          };
 
-          const stopTimer = setTimeout(() => {
-            clearInterval(interval);
-            activeMassSpawns.delete(interaction.guildId);
+          runState.interval = setInterval(tick, intervalMs);
+          runState.stopTimer = setTimeout(() => {
+            stopMassSpawn(interaction.guildId, 'timeout');
           }, cappedDurationSec * 1000);
 
-          activeMassSpawns.set(interaction.guildId, { interval, stopTimer });
+          activeMassSpawns.set(interaction.guildId, runState);
+          await tick();
 
           return safeReply(interaction, {
-            content: `Spawn Masivo iniciado en <#${channel.id}>: **${cappedPerSec}/seg** durante **${cappedDurationSec}s** (los spawns anteriores siguen activos).`
+            content:
+              `Spawn Masivo iniciado en <#${channel.id}>: **${cappedPerSec}/seg** (tope ${MAX_MASS_PER_SEC}/seg) durante **${cappedDurationSec}s** (máx ${maxSpawns} spawns; los anteriores siguen activos).`
           });
         }
 
