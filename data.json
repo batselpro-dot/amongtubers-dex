@@ -640,6 +640,26 @@
     "sprite": "Samu.jpg"
   },
   {
+    "id": "E-4a",
+    "name": "Airsloth",
+    "nombre": "Airsloth",
+    "language": "E",
+    "idioma": "E",
+    "aliases": [],
+    "alias": [],
+    "rarity": "PocoComun",
+    "rareza": "PocoComun",
+    "emojiRarity": "💚",
+    "emojiRareza": "💚",
+    "emoji": "<:Airsloth:1586450901655097355>",
+    "probabilidad": 45,
+    "spawnWeight": 45,
+    "pesoSpawn": 45,
+    "value": 45,
+    "frijolesBase": 45,
+    "sprite": "Airsloth.jpg"
+  },
+  {
     "id": "P-4m",
     "name": "Erik Carr",
     "nombre": "Erik Carr",
