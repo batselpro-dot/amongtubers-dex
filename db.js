@@ -5,6 +5,7 @@ const guildConfigSchema = new mongoose.Schema(
   {
     guildId: { type: String, required: true, unique: true },
     spawnChannelId: { type: String, default: null },
+    spawnPingRoleId: { type: String, default: null },
     hasActiveSpawn: { type: Boolean, default: false },
     nextSpawnAt: { type: Number, default: 0 }
   },
@@ -41,7 +42,7 @@ async function connectDB(uri) {
 async function getOrCreateGuildConfig(guildId) {
   return GuildConfig.findOneAndUpdate(
     { guildId },
-    { $setOnInsert: { guildId, hasActiveSpawn: false, nextSpawnAt: 0 } },
+    { $setOnInsert: { guildId, spawnPingRoleId: null, hasActiveSpawn: false, nextSpawnAt: 0 } },
     { upsert: true, new: true }
   );
 }
