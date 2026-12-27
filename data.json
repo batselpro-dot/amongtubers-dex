@@ -718,5 +718,25 @@
     "value": 95,
     "frijolesBase": 95,
     "sprite": "Problems.png"
+  },
+  {
+    "id": "O-2b",
+    "name": "Bladii",
+    "nombre": "Bladii",
+    "language": "O",
+    "idioma": "O",
+    "aliases": [],
+    "alias": [],
+    "rarity": "Legendario",
+    "rareza": "Legendario",
+    "emojiRarity": "💛",
+    "emojiRareza": "💛",
+    "emoji": "<:Bladii:1586541692646064162>",
+    "probabilidad": 5,
+    "spawnWeight": 5,
+    "pesoSpawn": 5,
+    "value": 125,
+    "frijolesBase": 125,
+    "sprite": "Bladii.png"
   }
 ]
