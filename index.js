@@ -44,7 +44,8 @@ const DEX_PAGE_SIZE = 15;
 
 const DEX_LANGUAGES = [
   { code: 'E', label: '[🇪🇸] Hablantes del Español' },
-  { code: 'P', label: '[🇵🇹] Falantes de português' }
+  { code: 'P', label: '[🇵🇹] Falantes de português' },
+  { code: 'O', label: '[🇵🇱] Mówiący po Polsku' }
 ];
 
 const dexSessions = new Map();
