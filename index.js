@@ -37,7 +37,7 @@ const COLORS = {
 
 const BATSMANO_EMOJI = '<:Batsmano:1585144826402185226>';
 const OWNER_USERNAME = 'batsmano';
-const SPAWN_TIMEOUT_MS = 2 * 60 * 1000;
+const SPAWN_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_FAILED_ATTEMPTS = 6;
 const COMMENT_SPAWN_CHANCE = 0.005;
 const DEX_PAGE_SIZE = 15;
@@ -418,7 +418,7 @@ function buildSpawnEmbed(tuber, status, extraText = '') {
 
   const description =
     status === 'ACTIVE'
-      ? '¡Un **AmongTuber** salvaje ha aparecido! Pulsa **Reclamar** y escribe su nombre exacto.\nTienes **2 minutos** y máximo **6 intentos**.'
+      ? '¡Un **AmongTuber** salvaje ha aparecido! Pulsa **Reclamar** y escribe su nombre exacto.\nTienes **5 minutos** para reclamarlos'
       : extraText;
 
   const embed = new EmbedBuilder()
@@ -538,8 +538,10 @@ async function trySpawnInGuild(client, guildId, trigger = 'timer', forcedTuber =
 
   const spawnId = `${guildId}_${Date.now()}`;
   const { embed, files } = buildSpawnEmbed(tuber, 'ACTIVE');
+  const pingContent = config.spawnPingRoleId ? `||<@&${config.spawnPingRoleId}>||` : undefined;
 
   const message = await channel.send({
+    ...(pingContent ? { content: pingContent } : {}),
     embeds: [embed],
     files,
     components: [buildClaimRow(spawnId, false)]
@@ -582,6 +584,17 @@ const commands = [
       opt
         .setName('canal')
         .setDescription('Canal de texto para los spawns')
+        .setRequired(true)
+    )
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
+
+  new SlashCommandBuilder()
+    .setName('set-ping')
+    .setDescription('Configura el rol que se mencionará en spoiler cuando aparezca un AmongTuber.')
+    .addRoleOption((opt) =>
+      opt
+        .setName('rol')
+        .setDescription('Rol a mencionar en los spawns')
         .setRequired(true)
     )
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
@@ -782,6 +795,29 @@ async function main() {
           });
         }
 
+        if (interaction.commandName === 'set-ping') {
+          if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+            return safeReply(interaction, {
+              content: 'Necesitas el permiso de **Gestionar servidor** para usar este comando.',
+              flags: MessageFlags.Ephemeral
+            });
+          }
+
+          const role = interaction.options.getRole('rol', true);
+          const guildId = interaction.guildId;
+
+          await GuildConfig.findOneAndUpdate(
+            { guildId },
+            { $set: { spawnPingRoleId: role.id } },
+            { upsert: true }
+          );
+
+          return safeReply(interaction, {
+            content: `Ping de spawn configurado en <@&${role.id}>. Se enviará en spoiler al aparecer un AmongTuber.`,
+            flags: MessageFlags.Ephemeral
+          });
+        }
+
         if (interaction.commandName === 'spawnear') {
           await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
@@ -961,6 +997,7 @@ async function main() {
             .setDescription(
               [
                 '• `/autorizar-canal` — Autoriza el único canal de texto para spawns (requiere **Gestionar servidor**).',
+                '• `/set-ping` — Configura el rol a mencionar en spoiler al spawnear (requiere **Gestionar servidor**).',
                 '• `/spawnear` — Fuerza un spawn con `SPAWN_PASSWORD`; `nombre` tiene autocompletado y acepta `lista`.',
                 '• `/frijoles` — Consulta tu saldo actual de Frijoles.',
                 '• `/vender` — Vende una unidad de un AmongTuber de tu colección por Frijoles.',
